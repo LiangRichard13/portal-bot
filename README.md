@@ -126,6 +126,8 @@ cscript start-daemon.vbs
 | 文件 | 作用 |
 |---|---|
 | `portal-login.js` | 核心登录逻辑 |
+| `dingtalk-login.js` | 钉钉账号密码登录模块（登录态失效时的自动重登） |
+| `run-hidden.vbs` | 计划任务的隐藏运行入口（勿删，方式一依赖） |
 | `setup.js` | 一次性初始化钉钉登录态 |
 | `daemon.js` | 常驻守护（方式二） |
 | `watchdog.vbs` | 看门狗（方式二） |
