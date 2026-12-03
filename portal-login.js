@@ -18,6 +18,9 @@ const LOG = path.join(__dirname, 'portal-login.log');
 const EVENTS = path.join(__dirname, 'events.log');
 const STATE = path.join(__dirname, 'login-state.json');
 const FORCE = process.argv.includes('--force');
+// 测试钩子：PORTAL_TEST_ACCOUNT=1 时跳过 SSO/登录态，强制验证账密登录路径
+const TEST_ACCOUNT = process.env.PORTAL_TEST_ACCOUNT === '1';
+const ACCT = (CFG.dingtalk && CFG.dingtalk.account && CFG.dingtalk.password) ? CFG.dingtalk : null;
 const FAIL_MARK = path.join(process.env.USERPROFILE || '.', 'Desktop', 'PORTAL_BOT_FAIL.txt');
 
 const DEBUG_SHOTS = ['need-scan.png', 'no-confirm.png', 'captcha.png', 'acct-login-fail.png'];
@@ -249,15 +252,18 @@ async function clickConfirmButton(t) {
     for (let attempt = 0; attempt < 2; attempt++) {
       let authPath = 'none';
 
+      // 测试钩子：PORTAL_TEST_ACCOUNT=1 时跳过 SSO/登录态，强制验证账密路径
+      if (TEST_ACCOUNT) log('测试模式：跳过 SSO/登录态路径，直接走账密登录');
+
       // 情况 A：授权页直接给出"立即登录"按钮
-      let confirmReady = await confirmButtonVisible(t);
+      let confirmReady = TEST_ACCOUNT ? false : await confirmButtonVisible(t);
       if (confirmReady) {
         log('页面直接提供"立即登录"按钮');
         authPath = 'direct_button';
       }
 
       // 情况 B：头像授权页 -> 点头像
-      if (!confirmReady) {
+      if (!confirmReady && !TEST_ACCOUNT) {
         const hasAvatarHint = await avatarHintVisible(t);
         if (hasAvatarHint) {
           authPath = 'avatar';
@@ -319,6 +325,12 @@ async function clickConfirmButton(t) {
         continue; // 回到顶部，用登录好的会话走 A/B 授权
       }
 
+      // 测试模式：第一轮账密提交后，第二轮检查授权是否完成
+      if (attempt === 0 && TEST_ACCOUNT) {
+        await t.waitForTimeout(5000);
+        continue;
+      }
+
       // 未配置账密，或第二轮仍失败
       if (!ACCT) {
         log('未配置钉钉账密（config.json 的 dingtalk 字段），按约定放弃本次。');
@@ -340,6 +352,20 @@ async function clickConfirmButton(t) {
         done(2, { result: 'auth_incomplete', authPath: 'account', reason });
       }
     }
+
+    // 循环耗尽后的最终判定
+    const finalOnline = await isOnline();
+    if (finalOnline) {
+      log('最终判定：已联网，认证完成');
+      clearFailMark();
+      cleanupDebugShots();
+      await ctx.storageState({ path: STATE }).catch(() => {});
+      log('登录态已更新到 login-state.json');
+      done(0, { result: 'ok', authPath: 'account_fallback', reason: '最终判定已联网' });
+    }
+    await t.screenshot({ path: path.join(__dirname, 'need-scan.png') }).catch(() => {});
+    markFail('自动登录未完成', '两轮尝试后仍未联网', '查看 need-scan.png 截图；运行 node diagnose.js 查看历史事件');
+    done(2, { result: 'auth_incomplete', reason: '两轮尝试后仍未联网' });
   } catch (e) {
     log('异常: ' + e.message);
     await ctx.close().catch(() => {});
