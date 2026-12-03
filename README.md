@@ -8,30 +8,29 @@
 
 ## 工作原理
 
-深信服 AC 的钉钉登录本质是 OAuth：
+深信服 AC 的钉钉登录本质是 OAuth。本工具用 Playwright 驱动一个无头浏览器（独立 `profile/`），按以下优先级自动完成认证：
 
-1. 浏览器打开 Portal，点钉钉图标；
-2. 如果浏览器还保持着钉钉登录态，授权页会出现「点击头像授权登录」；
-3. 点头像 → 点「立即登录」→ 认证完成。
+1. **本机 SSO（最常见）**：PC 钉钉客户端在线时，钉钉网页通过本机登录状态直接识别用户，授权页通常直接出现「立即登录」按钮——无需扫码、无需密码；
+2. **保存的登录态**：恢复 `profile/` 与 `login-state.json` 中的 cookie/localStorage；
+3. **头像授权**：授权页出现「点击头像授权登录」时，点头像 → 点「立即登录」；
+4. **账号密码重登**：以上都失效时，若配置了 `config.json` 的 `dingtalk.account/password`，自动切「账号登录」填手机号密码重新登录（授权页直接给「立即登录」或头像两种形态都支持）。
 
-本工具用 Playwright 驱动一个无头浏览器（使用独立的 `profile/` 保存登录态），模拟第 2、3 步。
-
-如果授权页只显示二维码（登录态已失效），脚本会**直接放弃**，不会尝试扫码。
+如果页面只剩二维码（登录态彻底失效且未配置账密），脚本会**直接放弃**并在桌面生成 `PORTAL_BOT_FAIL.txt`，不会卡住。
 
 ## 前置条件
 
 - Windows 10 / 11
-- Node.js 18+
-- Chrome 或 Edge
+- [Node.js 18+](https://nodejs.org/zh-cn)（官网安装包一路下一步即可；装完用 `node -v` 验证）
+- Chrome 或 Edge（Windows 一般自带 Edge，没有 Chrome 也能跑）
 - 单位使用深信服 AC 的 Portal 认证，登录方式为钉钉
-- 浏览器能保持钉钉登录态（授权页出现「点击头像授权登录」）
+- **钉钉账号已设置过密码**（用于自动重登；从没设置过的，在钉钉手机端「设置 → 账号与安全 → 密码」里设置一次）
 
 ## 安装
 
 ```bash
 git clone https://github.com/LiangRichard13/portal-bot.git
 cd portal-bot
-npm install
+npm install          # 国内网络慢可改用: npm install --registry=https://registry.npmmirror.com
 ```
 
 ## 配置
@@ -64,14 +63,24 @@ copy config.example.json config.json
 
 > `dingtalk` 字段用于登录态失效时的**自动重新登录**（账号密码方式，无需人工扫码）。密码以明文保存在本地 `config.json`——该文件已被 `.gitignore` 排除，请勿提交或分享给他人。
 
-## 首次初始化（扫码一次）
+## 初始化与验证
+
+先直接试一次（PC 钉钉客户端在线时，本机 SSO 会让它直接成功，**大概率无需扫码**）：
+
+```bash
+node portal-login.js --force
+```
+
+看到日志 `认证成功` 即已就绪。
+
+如果日志显示「需要扫码」，再运行初始化：
 
 ```bash
 node setup.js
 ```
 
 - 若提示已检测到登录态，直接可用；
-- 若提示需要扫码，桌面会生成 `portal-login-qrcode.png`，用手机钉钉扫它，等待完成。
+- 若提示需要扫码，桌面会**自动弹出**二维码图片，用手机钉钉扫它并在手机上点「确认登录」（每 45 秒自动刷新，共 6 轮，扫最新那张）。
 
 登录态保存在 `profile/` 目录，**不要提交、不要分享**（里面是钉钉登录 cookie）。
 
@@ -147,6 +156,9 @@ node diagnose.js
 脚本每次运行都会向 `events.log` 追加一条结构化记录（时间、模式、结果、失败原因），这是诊断的核心数据源。
 
 ## 常见问题
+
+**钉钉账号没有密码？**
+很多人只用手机端钉钉，账号可能从未设置过密码。在钉钉手机端「设置 → 账号与安全 → 设置密码」设置一次即可，之后 `config.json` 的 `dingtalk.account/password` 自动重登才会生效。
 
 **日志出现「需要扫码」**
 钉钉登录态过期。运行 `node setup.js`（或双击 `setup.bat`）扫一次码即可。
