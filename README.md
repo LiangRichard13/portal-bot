@@ -121,8 +121,30 @@ cscript start-daemon.vbs
 | `daemon.js` | 常驻守护（方式二） |
 | `watchdog.vbs` | 看门狗（方式二） |
 | `install-admin-task.ps1` | 创建计划任务（方式一） |
+| `diagnose.js` | 诊断：汇总最近运行情况，排查"昨晚为什么没连上" |
 | `config.example.json` | 配置模板 |
 | `profile/` | 登录态，**切勿提交** |
+
+运行时自动生成的文件（均在 `.gitignore` 中）：`events.log`（每次运行的结构化记录）、`portal-login.log` / `daemon.log`（文本日志）、`login-state.json`（登录态）、`NEED_SCAN.txt`（桌面上的人工处理提醒）。
+
+## 排查：昨晚为什么没连上
+
+早上手动联网后运行：
+
+```bash
+node diagnose.js
+```
+
+会生成 `diagnosis-report.txt`，包含：
+
+- 当前网络状态、`NEED_SCAN.txt` 待办
+- 最近 7 天运行统计与**每次失败的原因**
+- 日志尾部、计划任务上次/下次运行时间
+- 对应的排查建议
+
+把它整个复制给 AI 分析，或按报告里的「排查建议」自行处理即可。
+
+脚本每次运行都会向 `events.log` 追加一条结构化记录（时间、模式、结果、失败原因），这是诊断的核心数据源。
 
 ## 常见问题
 
@@ -150,6 +172,9 @@ cscript start-daemon.vbs
 
 **为什么不能提交 `profile/`**
 `profile/` 里是钉钉登录 cookie，泄露等于账号被登录。`.gitignore` 已排除，请勿 `git add -f`。
+
+**调试截图会包含我的头像吗？**
+失败时的调试截图（`need-scan.png` 等）包含钉钉页面内容。这些截图已被 `.gitignore` 排除、不会上传；认证成功后会**自动删除**；扫码初始化完成后也会自动清理桌面与项目目录的二维码截图。
 
 ## 免责声明
 

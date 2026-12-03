@@ -2,6 +2,7 @@
 // 用法：
 //   node portal-login.js          # 自动：先测网络，未联网才登录
 //   node portal-login.js --force  # 不论是否联网，强制走一遍登录（调试用）
+// 每次运行结果都会追加到 events.log（JSONL），供 node diagnose.js 汇总排查。
 const { chromium } = require('playwright');
 const { accountPasswordLogin } = require('./dingtalk-login');
 const fs = require('fs');
@@ -14,10 +15,12 @@ const PORTAL = process.env.PORTAL_URL || CFG.portalUrl ||
   'http://2.2.2.2/ac_portal/REPLACE_WITH_TEMPLATE_ID/pc.html?template=REPLACE_WITH_TEMPLATE_ID&tabs=dingtalk&vlanid=0';
 const PROFILE = path.join(__dirname, 'profile');
 const LOG = path.join(__dirname, 'portal-login.log');
+const EVENTS = path.join(__dirname, 'events.log');
 const STATE = path.join(__dirname, 'login-state.json');
 const FORCE = process.argv.includes('--force');
 const MARK = path.join(process.env.USERPROFILE || '.', 'Desktop', 'NEED_SCAN.txt');
-const ACCT = (CFG.dingtalk && CFG.dingtalk.account && CFG.dingtalk.password) ? CFG.dingtalk : null;
+
+const DEBUG_SHOTS = ['need-scan.png', 'no-confirm.png', 'captcha.png', 'acct-login-fail.png'];
 
 function markNeedScan(msg) { try { fs.writeFileSync(MARK, `[${new Date().toISOString()}] ${msg}\r\n`); } catch {} }
 function clearMark() { try { fs.unlinkSync(MARK); } catch {} }
@@ -30,6 +33,28 @@ function log(m) {
     fs.appendFileSync(LOG, line + '\n');
   } catch {}
 }
+
+function cleanupDebugShots() {
+  for (const n of DEBUG_SHOTS) {
+    try { const p = path.join(__dirname, n); if (fs.existsSync(p)) fs.unlinkSync(p); } catch {}
+  }
+}
+
+// —— 结构化事件记录：供 diagnose.js 汇总 ——
+let EVENT = null;
+function done(code, event) {
+  try {
+    EVENT = Object.assign({ ts: new Date().toISOString(), mode: FORCE ? 'force' : 'auto' }, event);
+  } catch {}
+  process.exit(code);
+}
+process.on('exit', () => {
+  if (!EVENT) return;
+  try {
+    fs.appendFileSync(EVENTS, JSON.stringify(EVENT) + '\n');
+    if (fs.statSync(EVENTS).size > 2 * 1024 * 1024) fs.renameSync(EVENTS, EVENTS + '.old');
+  } catch {}
+});
 
 async function launchContext() {
   const opts = {
@@ -176,7 +201,7 @@ async function clickConfirmButton(t) {
   if (!FORCE && (await isOnline())) {
     log('已联网，无需登录');
     clearMark();
-    process.exit(0);
+    done(0, { result: 'online_skip', reason: '已联网' });
   }
 
   const ctx = await launchContext();
@@ -190,7 +215,7 @@ async function clickConfirmButton(t) {
     if (!FORCE && /homepage|success/i.test(page.url())) {
       log('页面显示已登录: ' + page.url());
       await ctx.close();
-      process.exit(0);
+      done(0, { result: 'page_logged_in', reason: 'portal 页面显示已登录' });
     }
 
     // 点钉钉图标（DOM 原生 click，规避兼容问题）
@@ -203,20 +228,27 @@ async function clickConfirmButton(t) {
 
     // 最多两轮：第一轮尝试现有登录态；若不可用且配置了账密，账密登录后再试一轮
     for (let attempt = 0; attempt < 2; attempt++) {
+      let authPath = 'none';
+
       // 情况 A：授权页直接给出"立即登录"按钮
       let confirmReady = await confirmButtonVisible(t);
-      if (confirmReady) log('页面直接提供"立即登录"按钮');
+      if (confirmReady) {
+        log('页面直接提供"立即登录"按钮');
+        authPath = 'direct_button';
+      }
 
-      let wentAvatar = false;
       // 情况 B：头像授权页 -> 点头像
       if (!confirmReady) {
         const hasAvatarHint = await avatarHintVisible(t);
         if (hasAvatarHint) {
-          wentAvatar = await clickAvatar(t);
+          authPath = 'avatar';
+          if (await clickAvatar(t)) {
+            // 点头像后确认按钮稍后出现
+          }
         }
       }
 
-      if (confirmReady || wentAvatar) {
+      if (confirmReady || authPath === 'avatar') {
         // 等确认按钮出现
         let found = confirmReady;
         for (let i = 0; i < 24 && !found; i++) {
@@ -237,11 +269,12 @@ async function clickConfirmButton(t) {
           log(ok ? '认证成功' : '认证未确认成功');
           if (ok) {
             clearMark();
+            cleanupDebugShots();
             await ctx.storageState({ path: STATE }).catch(() => {});
             log('登录态已更新到 login-state.json');
+            done(0, { result: 'ok', authPath, reason: '认证成功' });
           }
-          await ctx.close();
-          process.exit(ok ? 0 : 3);
+          done(3, { result: 'unconfirmed', authPath, reason: '点击登录后未确认联网（可能 AC 侧异常）' });
         }
         // 没出现确认按钮 → 继续往下（可能需要重新登录）
       }
@@ -254,15 +287,13 @@ async function clickConfirmButton(t) {
           log('账密登录被安全验证拦截: ' + r.reason);
           await t.screenshot({ path: path.join(__dirname, 'captcha.png') }).catch(() => {});
           markNeedScan('钉钉触发滑块/安全验证，需要人工登录一次');
-          await ctx.close();
-          process.exit(4);
+          done(4, { result: 'captcha', reason: r.reason });
         }
         if (!r.ok) {
           log('账密登录失败: ' + r.reason);
           await t.screenshot({ path: path.join(__dirname, 'acct-login-fail.png') }).catch(() => {});
           markNeedScan('钉钉账密登录失败：' + r.reason);
-          await ctx.close();
-          process.exit(2);
+          done(2, { result: 'account_fail', reason: r.reason });
         }
         log('账密登录已提交，等待授权页...');
         await t.waitForTimeout(5000);
@@ -272,18 +303,19 @@ async function clickConfirmButton(t) {
       // 未配置账密，或第二轮仍失败
       if (!ACCT) {
         log('未配置钉钉账密（config.json 的 dingtalk 字段），按约定放弃本次。');
+        await t.screenshot({ path: path.join(__dirname, 'need-scan.png') }).catch(() => {});
         markNeedScan('钉钉登录态已过期，且未配置账密：编辑 config.json 后可自动重登');
+        done(2, { result: 'need_scan', reason: '登录态失效且未配置账密' });
       } else {
         log('账密登录后仍未能完成授权，按约定放弃本次。');
         await t.screenshot({ path: path.join(__dirname, 'need-scan.png') }).catch(() => {});
         markNeedScan('账密登录后授权未完成，需要人工检查');
+        done(2, { result: 'auth_incomplete', reason: '账密登录后授权未完成' });
       }
-      await ctx.close();
-      process.exit(2);
     }
   } catch (e) {
     log('异常: ' + e.message);
     await ctx.close().catch(() => {});
-    process.exit(1);
+    done(1, { result: 'error', reason: e.message });
   }
 })();

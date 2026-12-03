@@ -140,6 +140,18 @@ const LOCK = path.join(__dirname, 'portal-login.lock');
       await t.waitForTimeout(10000);
       await ctx.storageState({ path: path.join(__dirname, 'login-state.json') }).catch(() => {});
       console.log('登录态已导出到 login-state.json');
+      // 清理扫码过程截图（含用户头像，注意隐私）
+      try {
+        for (const f of fs.readdirSync(__dirname)) {
+          if (/^login-qrcode.*\.png$/.test(f)) fs.unlinkSync(path.join(__dirname, f));
+        }
+      } catch {}
+      try {
+        const desktop = path.join(process.env.USERPROFILE || '.', 'Desktop');
+        for (const f of fs.readdirSync(desktop)) {
+          if (/^portal-login-qrcode.*\.png$/.test(f)) fs.unlinkSync(path.join(desktop, f));
+        }
+      } catch {}
     }
     console.log('初始化结束，登录态已保存到 profile 目录。');
   } catch (e) {

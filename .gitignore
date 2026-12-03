@@ -15,6 +15,8 @@ heartbeat.txt
 *.log
 *.log.old
 install-task-result.log
+diagnosis-report.txt
+login-state.json
 
 # 二维码 / 调试截图
 login-qrcode*.png
