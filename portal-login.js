@@ -18,12 +18,31 @@ const LOG = path.join(__dirname, 'portal-login.log');
 const EVENTS = path.join(__dirname, 'events.log');
 const STATE = path.join(__dirname, 'login-state.json');
 const FORCE = process.argv.includes('--force');
-const MARK = path.join(process.env.USERPROFILE || '.', 'Desktop', 'NEED_SCAN.txt');
+const FAIL_MARK = path.join(process.env.USERPROFILE || '.', 'Desktop', 'PORTAL_BOT_FAIL.txt');
 
 const DEBUG_SHOTS = ['need-scan.png', 'no-confirm.png', 'captcha.png', 'acct-login-fail.png'];
 
-function markNeedScan(msg) { try { fs.writeFileSync(MARK, `[${new Date().toISOString()}] ${msg}\r\n`); } catch {} }
-function clearMark() { try { fs.unlinkSync(MARK); } catch {} }
+function clearFailMark() { try { fs.unlinkSync(FAIL_MARK); } catch {} }
+// 在桌面生成失败归因文件 PORTAL_BOT_FAIL.txt：写明类别、具体原因、恢复建议
+function markFail(category, reason, advice) {
+  try {
+    const content = [
+      '===== portal-bot 自动登录失败 =====',
+      '时间: ' + new Date().toISOString(),
+      '失败类别: ' + category,
+      '具体原因: ' + reason,
+      '',
+      '处理建议: ' + advice,
+      '',
+      '更多信息:',
+      '  运行日志: portal-bot/portal-login.log',
+      '  诊断报告: 在 portal-bot 目录运行 node diagnose.js（生成 diagnosis-report.txt）',
+      '',
+      '恢复后本文件可手动删除；下次认证成功也会自动清除。',
+    ].join('\r\n');
+    fs.writeFileSync(FAIL_MARK, content, 'utf8');
+  } catch {}
+}
 
 function log(m) {
   const line = `[${new Date().toISOString()}] ${m}`;
@@ -200,7 +219,7 @@ async function clickConfirmButton(t) {
 (async () => {
   if (!FORCE && (await isOnline())) {
     log('已联网，无需登录');
-    clearMark();
+    clearFailMark();
     done(0, { result: 'online_skip', reason: '已联网' });
   }
 
@@ -268,7 +287,7 @@ async function clickConfirmButton(t) {
           }
           log(ok ? '认证成功' : '认证未确认成功');
           if (ok) {
-            clearMark();
+            clearFailMark();
             cleanupDebugShots();
             await ctx.storageState({ path: STATE }).catch(() => {});
             log('登录态已更新到 login-state.json');
@@ -286,13 +305,13 @@ async function clickConfirmButton(t) {
         if (r.captcha) {
           log('账密登录被安全验证拦截: ' + r.reason);
           await t.screenshot({ path: path.join(__dirname, 'captcha.png') }).catch(() => {});
-          markNeedScan('钉钉触发滑块/安全验证，需要人工登录一次');
+          markFail('滑块/安全验证', r.reason, '用浏览器打开任意网页跳到认证页，人工完成一次钉钉登录；之后自动授权即可恢复');
           done(4, { result: 'captcha', reason: r.reason });
         }
         if (!r.ok) {
           log('账密登录失败: ' + r.reason);
           await t.screenshot({ path: path.join(__dirname, 'acct-login-fail.png') }).catch(() => {});
-          markNeedScan('钉钉账密登录失败：' + r.reason);
+          markFail('账号密码登录失败', r.reason, '检查 config.json 的 dingtalk.account/password 是否正确；修正后等待下次自动重试，或运行 node portal-login.js --force');
           done(2, { result: 'account_fail', reason: r.reason });
         }
         log('账密登录已提交，等待授权页...');
@@ -304,13 +323,21 @@ async function clickConfirmButton(t) {
       if (!ACCT) {
         log('未配置钉钉账密（config.json 的 dingtalk 字段），按约定放弃本次。');
         await t.screenshot({ path: path.join(__dirname, 'need-scan.png') }).catch(() => {});
-        markNeedScan('钉钉登录态已过期，且未配置账密：编辑 config.json 后可自动重登');
+        markFail('登录态失效且未配置账密', 'config.json 中没有 dingtalk.account/password', '编辑 config.json 填入钉钉手机号和密码，之后即可全自动重登；或运行 node setup.js 扫码');
         done(2, { result: 'need_scan', reason: '登录态失效且未配置账密' });
       } else {
         log('账密登录后仍未能完成授权，按约定放弃本次。');
+        // 抓取钉钉页面的错误提示（密码错误/账号不存在/验证码等），用于精确归因
+        const pageErr = await t.evaluate(() => {
+          const els = [...document.querySelectorAll('[class*="error"], [class*="toast"], [class*="msg"], [class*="tip"], [class*="alert"]')];
+          const texts = els.map((e) => (e.innerText || '').trim())
+            .filter((x) => x && x.length > 0 && x.length < 120 && /错误|失败|不正确|不存在|重新输入|验证码|锁定|频繁/.test(x));
+          return texts[0] || '';
+        }).catch(() => '');
         await t.screenshot({ path: path.join(__dirname, 'need-scan.png') }).catch(() => {});
-        markNeedScan('账密登录后授权未完成，需要人工检查');
-        done(2, { result: 'auth_incomplete', reason: '账密登录后授权未完成' });
+        const reason = pageErr ? ('页面提示: ' + pageErr) : '账密已提交但授权流程未走完';
+        markFail('账密登录后授权未完成', reason, '根据页面提示处理；或查看 need-scan.png 截图分析；人工登录一次钉钉后等待自动恢复');
+        done(2, { result: 'auth_incomplete', authPath: 'account', reason });
       }
     }
   } catch (e) {

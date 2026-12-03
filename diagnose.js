@@ -8,7 +8,8 @@ const EVENTS = path.join(__dirname, 'events.log');
 const LOG = path.join(__dirname, 'portal-login.log');
 const STATE = path.join(__dirname, 'login-state.json');
 const REPORT = path.join(__dirname, 'diagnosis-report.txt');
-const MARK = path.join(process.env.USERPROFILE || '.', 'Desktop', 'NEED_SCAN.txt');
+const FAIL_MARK = path.join(process.env.USERPROFILE || '.', 'Desktop', 'PORTAL_BOT_FAIL.txt');
+const LEGACY_MARK = path.join(process.env.USERPROFILE || '.', 'Desktop', 'NEED_SCAN.txt');
 
 const lines = [];
 const add = (s = '') => lines.push(s);
@@ -46,12 +47,13 @@ const RESULT_HINT = {
   add('当前网络: ' + (online ? '✅ 已联网' : '❌ 未联网/需要认证'));
 
   // 2. 人工处理标记
-  if (fs.existsSync(MARK)) {
+  const markFile = fs.existsSync(FAIL_MARK) ? FAIL_MARK : (fs.existsSync(LEGACY_MARK) ? LEGACY_MARK : null);
+  if (markFile) {
     add('');
-    add('⚠️ 桌面存在 NEED_SCAN.txt（有待人工处理项）:');
-    for (const l of fs.readFileSync(MARK, 'utf8').split(/\r?\n/).filter(Boolean)) add('  ' + l);
+    add('⚠️ 桌面存在 ' + path.basename(markFile) + '（自动登录失败，待人工处理）:');
+    for (const l of fs.readFileSync(markFile, 'utf8').split(/\r?\n/).filter(Boolean)) add('  ' + l);
   } else {
-    add('NEED_SCAN 标记: 无（无待人工处理项）');
+    add('失败标记文件: 无（无待人工处理项）');
   }
 
   // 3. 登录态文件
@@ -121,7 +123,7 @@ const RESULT_HINT = {
   add('');
   add('===== 排查建议 =====');
   if (!online) add('当前未联网：先手动完成认证（浏览器打开任意网页跳转登录），再重跑本诊断。');
-  if (fs.existsSync(MARK)) add('桌面有 NEED_SCAN.txt：按其中提示处理（通常是扫码或检查账密）。');
+  if (markFile) add('桌面有 ' + path.basename(markFile) + '：按其中提示处理。');
   if (fails.length) {
     const last = fails[fails.length - 1];
     add('最近一次失败 [' + last.result + ']: ' + (RESULT_HINT[last.result] || last.reason || ''));

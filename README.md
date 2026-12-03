@@ -125,7 +125,7 @@ cscript start-daemon.vbs
 | `config.example.json` | 配置模板 |
 | `profile/` | 登录态，**切勿提交** |
 
-运行时自动生成的文件（均在 `.gitignore` 中）：`events.log`（每次运行的结构化记录）、`portal-login.log` / `daemon.log`（文本日志）、`login-state.json`（登录态）、`NEED_SCAN.txt`（桌面上的人工处理提醒）。
+运行时自动生成的文件（均在 `.gitignore` 中）：`events.log`（每次运行的结构化记录）、`portal-login.log` / `daemon.log`（文本日志）、`login-state.json`（登录态）、`PORTAL_BOT_FAIL.txt`（桌面上的人工处理提醒）。
 
 ## 排查：昨晚为什么没连上
 
@@ -137,7 +137,7 @@ node diagnose.js
 
 会生成 `diagnosis-report.txt`，包含：
 
-- 当前网络状态、`NEED_SCAN.txt` 待办
+- 当前网络状态、`PORTAL_BOT_FAIL.txt` 待办
 - 最近 7 天运行统计与**每次失败的原因**
 - 日志尾部、计划任务上次/下次运行时间
 - 对应的排查建议
