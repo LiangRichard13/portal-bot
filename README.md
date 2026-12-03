@@ -103,7 +103,7 @@ cscript start-daemon.vbs
 %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\
 ```
 
-- `daemon.js`：每 2 分钟检查一次
+- `daemon.js`：常驻进程；**启动时检查一次**，之后仅在**每晚 00:00–02:00** 窗口内检查（与方式一节奏一致），其余时间零活动
 - `watchdog.vbs`：看门狗，daemon 挂掉后自动拉起
 
 ## 文件说明

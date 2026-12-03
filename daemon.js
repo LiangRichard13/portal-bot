@@ -39,12 +39,21 @@ function beat() {
 let running = false;
 let runningSince = 0;
 
-function tick() {
+// Keep in sync with scheduled-task mode: only check during 00:00-02:00
+// (plus one unconditional check at startup, covering "after reboot/login")
+function inNightlyWindow() {
+  const now = new Date();
+  const mins = now.getHours() * 60 + now.getMinutes();
+  return mins >= 0 && mins <= 120;
+}
+
+function tick(force) {
   if (running && Date.now() - runningSince > MAX_RUNNING) {
     log('上一轮超过 ' + MAX_RUNNING / 60000 + ' 分钟未结束，强制复位');
     running = false;
   }
   if (running) { log('上一轮未结束，跳过'); beat(); return; }
+  if (!force && !inNightlyWindow()) { beat(); return; } // daytime: zero activity
   running = true;
   runningSince = Date.now();
   execFile(process.execPath, [SCRIPT], { windowsHide: true, timeout: 240000 }, (err, stdout, stderr) => {
@@ -56,7 +65,7 @@ function tick() {
   });
 }
 
-log('daemon 启动 pid=' + process.pid + '，间隔 ' + INTERVAL / 1000 + 's');
+log('daemon 启动 pid=' + process.pid + '，间隔 ' + INTERVAL / 1000 + 's（仅 00:00–02:00 窗口内检查）');
 beat();
-tick();
-setInterval(tick, INTERVAL);
+tick(true); // 启动时无条件检查一次
+setInterval(() => tick(false), INTERVAL);
