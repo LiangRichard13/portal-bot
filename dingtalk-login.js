@@ -80,9 +80,10 @@ async function accountPasswordLogin(t, acct) {
   if (!switched) return { ok: false, reason: '未找到「账号登录」标签' };
   await t.waitForTimeout(2500);
 
-  // 2. 勾选「自动登录」「开启免密登录」
+  // 2. 只勾选「自动登录」。
+  //    注意：不要勾选「开启免密登录(通行密钥)」——WebAuthn 注册会弹 Windows 安全中心
+  //    系统级弹窗（选择保存通行密钥位置），无人值守场景下会卡死流程。
   await t.evaluate(PAGE.checkOption, '自动登录').catch(() => {});
-  await t.evaluate(PAGE.checkOption, '开启免密登录').catch(() => {});
   await t.waitForTimeout(500);
 
   // 3. 填手机号
