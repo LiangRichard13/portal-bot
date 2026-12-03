@@ -89,7 +89,7 @@ node portal-login.js --force
 powershell -ExecutionPolicy Bypass -File .\install-admin-task.ps1
 ```
 
-会创建 `PortalAutoLogin` 任务：**开机触发 + 每 2 分钟检查一次**。在线时约 0.5 秒退出，断网则自动登录。
+会创建 `PortalAutoLogin` 任务：**登录时检查一次 + 每晚 00:01 起每 10 分钟检查一次（持续 2 小时）**。因为强制下线通常只发生在每晚 0 点，白天零运行、零打扰；如需全天轮询，可自行把触发器间隔改小。
 
 ### 方式二：守护进程（不需要管理员）
 
