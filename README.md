@@ -155,6 +155,23 @@ node diagnose.js
 
 脚本每次运行都会向 `events.log` 追加一条结构化记录（时间、模式、结果、失败原因），这是诊断的核心数据源。
 
+## 开着 VPN / 代理能用吗
+
+- **系统代理模式**（Clash Verge 默认）：不受影响。工具的浏览器已加 `--no-proxy-server` 强制直连，忘关代理也没关系；
+- **TUN / 全局模式**：会劫持所有流量，导致 Portal（2.2.2.2）打不开。两种处理：
+  1. 晚间让计划任务运行时关闭 TUN（或把代理切到「规则」模式）；
+  2. 一劳永逸——在代理软件的 `rules` 最前面加直连条目：
+
+```yaml
+rules:
+  - IP-CIDR,2.2.2.2/32,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - DOMAIN-SUFFIX,dingtalk.com,DIRECT
+```
+
+- `node portal-login.js` 每次运行前都会直连探测 Portal 可达性，被 TUN 劫持时会秒速在 `PORTAL_BOT_FAIL.txt` 归因，不会傻等超时；`node diagnose.js` 的报告里也有「代理 / TUN 环境检测」段落。
+
 ## 常见问题
 
 **钉钉账号没有密码？**

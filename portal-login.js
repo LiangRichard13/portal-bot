@@ -231,6 +231,19 @@ async function clickConfirmButton(t) {
 
   try {
     const page = ctx.pages()[0] || (await ctx.newPage());
+
+    // 先用 Node 直连探测 Portal 可达性（Node fetch 不走系统代理）。
+    // 若不可达：多半是代理软件开着 TUN/全局模式把 2.2.2.2 也劫持了——快速归因，不白等超时。
+    const reachable = await fetch(PORTAL, { signal: AbortSignal.timeout(10000) })
+      .then(() => true).catch(() => false);
+    if (!reachable) {
+      log('Portal 不可达: ' + PORTAL);
+      markFail('Portal 不可达（代理/TUN 劫持或网络异常）',
+        '无法连接 Portal 地址 ' + PORTAL,
+        '常见原因：代理软件开启 TUN/全局模式把 2.2.2.2 也代理了出去。处理：关闭 TUN 模式，或在代理软件规则最前面加直连条目（IP-CIDR,2.2.2.2/32,DIRECT 和 IP-CIDR,192.168.0.0/16,DIRECT，见 README）');
+      done(6, { result: 'portal_unreachable', reason: 'Portal 不可达（代理/TUN 劫持或网络异常）' });
+    }
+
     await page.goto(PORTAL, { waitUntil: 'domcontentloaded', timeout: 25000 });
     await page.waitForTimeout(2000);
 

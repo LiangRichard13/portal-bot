@@ -36,6 +36,7 @@ const RESULT_HINT = {
   unconfirmed: '点击登录后未确认联网——可能是 AC 侧问题，打开 portal 页面看状态',
   auth_incomplete: '账密登录后授权未完成——查看 need-scan.png 截图分析',
   error: '脚本运行异常——结合日志尾部定位',
+  portal_unreachable: 'Portal 不可达——代理 TUN/全局模式劫持，或网络异常',
 };
 
 (async () => {
@@ -118,6 +119,43 @@ const RESULT_HINT = {
     add('计划任务查询失败: ' + e.message);
     add('（若未创建任务，以管理员运行 install-admin-task.ps1）');
   }
+
+  // 6.5 代理 / TUN 环境检测（同事常见痛点：开着代理导致 Portal 打不开）
+  add('');
+  add('===== 代理 / TUN 环境检测 =====');
+  try {
+    const reg = execSync(
+      'reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings" /v ProxyEnable',
+      { encoding: 'utf8', timeout: 10000 }
+    );
+    const enabled = /0x1/.test(reg);
+    let server = '';
+    try {
+      server = (execSync(
+        'reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings" /v ProxyServer',
+        { encoding: 'utf8', timeout: 10000 }
+      ).match(/REG_SZ\s+(\S+)/) || [])[1] || '';
+    } catch {}
+    add('系统 HTTP 代理: ' + (enabled ? '开启（' + server + '）——本工具已 --no-proxy-server 直连，不受影响' : '关闭'));
+  } catch { add('系统 HTTP 代理: 查询失败'); }
+  try {
+    const ad = execSync(
+      'powershell -NoProfile -Command "Get-NetAdapter | Where-Object {$_.InterfaceDescription -match \'TUN|Wintun|Clash|Meta\' -or $_.Name -match \'TUN|Clash|Meta\'} | Select-Object -First 3 Name,InterfaceDescription,Status | Format-Table -AutoSize"',
+      { encoding: 'utf8', timeout: 20000 }
+    );
+    const clean = ad.replace(/\u001b\[[0-9;]*m/g, '').trim();
+    if (clean) add('疑似 TUN/代理虚拟网卡（开着 TUN 会让 Portal 打不开）:\n' + clean);
+    else add('TUN/代理虚拟网卡: 未检测到');
+  } catch { add('TUN 网卡查询失败'); }
+  try {
+    const portalUrl = (() => {
+      try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')).portalUrl || ''; } catch { return ''; }
+    })();
+    if (portalUrl) {
+      const okPortal = await fetch(portalUrl, { signal: AbortSignal.timeout(10000) }).then(() => true).catch(() => false);
+      add('Portal 直连可达: ' + (okPortal ? '是' : '否（开着 TUN/全局代理时请把 2.2.2.2 与 192.168.0.0/16 设为直连）'));
+    }
+  } catch {}
 
   // 7. 排查建议
   add('');
