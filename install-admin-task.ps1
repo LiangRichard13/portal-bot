@@ -10,7 +10,8 @@ try {
     if (-not (Test-Path $node))   { throw "找不到 node: $node" }
     if (-not (Test-Path $script)) { throw "找不到脚本: $script" }
 
-    $action = New-ScheduledTaskAction -Execute $node -Argument "`"$script`"" -WorkingDirectory $base
+    $vbs = Join-Path $base 'run-hidden.vbs'
+    $action = New-ScheduledTaskAction -Execute 'C:\Windows\System32\wscript.exe' -Argument "`"$vbs`"" -WorkingDirectory $base
     $triggerAtLogon = New-ScheduledTaskTrigger -AtLogOn
     $triggerRepeat = New-ScheduledTaskTrigger -Once -At (Get-Date) `
         -RepetitionInterval (New-TimeSpan -Minutes 2) `
