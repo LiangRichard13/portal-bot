@@ -1,9 +1,9 @@
-' 看门狗：每 2 分钟检查 daemon 心跳，超过 5 分钟没更新就重新拉起 daemon
+' Watchdog: check daemon heartbeat every 2 min, restart daemon if stale (>5 min)
+base = Replace(WScript.ScriptFullName, WScript.ScriptName, "")
+hb = base & "heartbeat.txt"
+daemon = base & "daemon.js"
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh = CreateObject("WScript.Shell")
-base = fso.GetParentFolderName(WScript.ScriptFullName)
-hb = base & "\heartbeat.txt"
-daemon = base & "\daemon.js"
 
 Do
   need = True
@@ -13,7 +13,7 @@ Do
   End If
   If need Then
     On Error Resume Next
-    sh.Run "node " & Chr(34) & daemon & Chr(34), 0, False
+    sh.Run "node """ & daemon & """", 0, False
     On Error GoTo 0
   End If
   WScript.Sleep 120000

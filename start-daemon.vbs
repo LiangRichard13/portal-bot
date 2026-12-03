@@ -1,5 +1,4 @@
-' 无窗口启动守护进程（daemon.js），依赖 Node 已在 PATH 中
-Set fso = CreateObject("Scripting.FileSystemObject")
-base = fso.GetParentFolderName(WScript.ScriptFullName)
+' Start daemon.js in a hidden window (no admin required)
+base = Replace(WScript.ScriptFullName, WScript.ScriptName, "")
 Set sh = CreateObject("WScript.Shell")
-sh.Run "node " & Chr(34) & base & "\daemon.js" & Chr(34), 0, False
+sh.Run "node """ & base & "daemon.js""", 0, False
