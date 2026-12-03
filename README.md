@@ -1,0 +1,144 @@
+# portal-bot
+
+深信服 AC 上网认证的自动登录工具（钉钉免扫码版）。
+
+当单位网络在夜间被强制下线、需要每天重新用钉钉认证时，这个小工具可以在断网后自动完成认证，让你在外也能用 ToDesk / 远程桌面连回来。
+
+> 纯本地运行：不需要大模型、不调用任何 AI 服务，断网时也能工作。
+
+## 工作原理
+
+深信服 AC 的钉钉登录本质是 OAuth：
+
+1. 浏览器打开 Portal，点钉钉图标；
+2. 如果浏览器还保持着钉钉登录态，授权页会出现「点击头像授权登录」；
+3. 点头像 → 点「立即登录」→ 认证完成。
+
+本工具用 Playwright 驱动一个无头浏览器（使用独立的 `profile/` 保存登录态），模拟第 2、3 步。
+
+如果授权页只显示二维码（登录态已失效），脚本会**直接放弃**，不会尝试扫码。
+
+## 前置条件
+
+- Windows 10 / 11
+- Node.js 18+
+- Chrome 或 Edge
+- 单位使用深信服 AC 的 Portal 认证，登录方式为钉钉
+- 浏览器能保持钉钉登录态（授权页出现「点击头像授权登录」）
+
+## 安装
+
+```bash
+git clone https://github.com/LiangRichard13/portal-bot.git
+cd portal-bot
+npm install
+```
+
+## 配置
+
+复制示例配置：
+
+```bash
+copy config.example.json config.json
+```
+
+编辑 `config.json`：
+
+```json
+{
+  "portalUrl": "http://2.2.2.2/ac_portal/<模板ID>/pc.html?template=<模板ID>&tabs=dingtalk&vlanid=0",
+  "browserChannel": "chrome",
+  "checkIntervalMinutes": 2
+}
+```
+
+> **Portal 地址怎么拿**：断网后随便访问一个网页，浏览器会跳转到认证页，复制地址栏里 `http://2.2.2.2/ac_portal/...` 开头的完整 URL。
+
+也可以不写 `config.json`，改用环境变量 `PORTAL_URL`。
+
+`checkIntervalMinutes` 为检查间隔（分钟），`browserChannel` 可填 `chrome` 或 `msedge`。
+
+## 首次初始化（扫码一次）
+
+```bash
+node setup.js
+```
+
+- 若提示已检测到登录态，直接可用；
+- 若提示需要扫码，桌面会生成 `portal-login-qrcode.png`，用手机钉钉扫它，等待完成。
+
+登录态保存在 `profile/` 目录，**不要提交、不要分享**（里面是钉钉登录 cookie）。
+
+## 验证
+
+```bash
+node portal-login.js --force
+```
+
+看到日志 `认证成功` 即正常。
+
+## 部署为自动任务
+
+两种方式**只能选一种**，不要同时开，否则断网时会争抢同一个浏览器 profile。
+
+### 方式一：Windows 计划任务（推荐，不依赖常驻进程）
+
+以**管理员身份**运行 PowerShell：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-admin-task.ps1
+```
+
+会创建 `PortalAutoLogin` 任务：**开机触发 + 每 2 分钟检查一次**。在线时约 0.5 秒退出，断网则自动登录。
+
+### 方式二：守护进程（不需要管理员）
+
+```bat
+cscript start-daemon.vbs
+```
+
+并把 `start-daemon.vbs` 和 `watchdog.vbs` 复制到启动文件夹：
+
+```
+%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\
+```
+
+- `daemon.js`：每 2 分钟检查一次
+- `watchdog.vbs`：看门狗，daemon 挂掉后自动拉起
+
+## 文件说明
+
+| 文件 | 作用 |
+|---|---|
+| `portal-login.js` | 核心登录逻辑 |
+| `setup.js` | 一次性初始化钉钉登录态 |
+| `daemon.js` | 常驻守护（方式二） |
+| `watchdog.vbs` | 看门狗（方式二） |
+| `install-admin-task.ps1` | 创建计划任务（方式一） |
+| `config.example.json` | 配置模板 |
+| `profile/` | 登录态，**切勿提交** |
+
+## 常见问题
+
+**日志出现「需要扫码」**
+钉钉登录态过期。运行 `node setup.js`（或双击 `setup.bat`）扫一次码即可。
+
+**找不到 Portal 地址**
+断网后打开任意网页，跳转后的地址就是。
+
+**启动 chrome / msedge 失败**
+确认已安装浏览器；或在 `config.json` 里把 `browserChannel` 改为 `msedge`。
+
+**重启后没有自动运行**
+方式一依赖用户登录（Interactive）；方式二依赖启动文件夹。机器要能登录进桌面。
+
+**为什么不能提交 `profile/`**
+`profile/` 里是钉钉登录 cookie，泄露等于账号被登录。`.gitignore` 已排除，请勿 `git add -f`。
+
+## 免责声明
+
+本工具只用于自动化**本人账号**的认证操作，不改变网络结构、不绕过审计。请确认单位允许此类自动化脚本后再使用，风险自负。
+
+## License
+
+MIT
