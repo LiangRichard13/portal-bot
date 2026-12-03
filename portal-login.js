@@ -111,6 +111,16 @@ const LOCK = path.join(__dirname, 'portal-login.lock');
   } catch {}
 })();
 
+// "立即登录"确认按钮是否可见（两种 UI 形态的最终动作）
+async function confirmButtonVisible(t) {
+  return t.evaluate(() =>
+    [...document.querySelectorAll('.module-confirm-button')].some((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    })
+  ).catch(() => false);
+}
+
 (async () => {
   if (!FORCE && (await isOnline())) {
     log('已联网，无需登录');
@@ -140,61 +150,61 @@ const LOCK = path.join(__dirname, 'portal-login.lock');
     await t.waitForTimeout(5000);
     log('钉钉页: ' + t.url());
 
-    // 判断是否处于"点击头像授权登录"状态（有免扫码登录态）
-    const hasAvatarHint = await t.evaluate(() => {
-      const pages = [...document.querySelectorAll('.app-qr-login-page')];
-      return pages.some((p) => {
-        const r = p.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && /点击头像授权登录/.test(p.innerText || '');
-      });
-    });
+    // 情况 A：授权页直接给出"立即登录"按钮，无需点头像
+    let confirmReady = await confirmButtonVisible(t);
+    if (confirmReady) log('页面直接提供"立即登录"按钮');
 
-    if (!hasAvatarHint) {
-      log('未检测到"点击头像授权登录"（需要扫码），按约定放弃本次。');
-      await t.screenshot({ path: path.join(__dirname, 'need-scan.png') }).catch(() => {});
-      markNeedScan('钉钉登录态已过期，需要到机器前运行 setup.bat 扫码一次');
-      await ctx.close();
-      process.exit(2);
-    }
-
-    // 点击头像：优先找背景图/图片容器（约 100~170px），找不到则坐标点击头像区
-    let clicked = false;
-    for (let i = 0; i < 10; i++) {
-      const r = await t.evaluate(() => {
-        const els = [...document.querySelectorAll('.app-qr-login-page div, .app-qr-login-page img')];
-        const cand = els.find((el) => {
-          const b = el.getBoundingClientRect();
-          const s = getComputedStyle(el);
-          const bg = s.backgroundImage && s.backgroundImage !== 'none';
-          return b.width >= 100 && b.width <= 170 && b.height >= 100 && b.height <= 170 && (bg || el.tagName === 'IMG');
+    // 情况 B：头像授权页 -> 点头像 -> 等确认按钮
+    if (!confirmReady) {
+      const hasAvatarHint = await t.evaluate(() => {
+        const pages = [...document.querySelectorAll('.app-qr-login-page')];
+        return pages.some((p) => {
+          const r = p.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && /点击头像授权登录/.test(p.innerText || '');
         });
-        if (cand) {
-          const b = cand.getBoundingClientRect();
-          cand.click();
-          return { ok: true, tag: cand.tagName, cls: (cand.className || '').slice(0, 40), w: Math.round(b.width), x: Math.round(b.x), y: Math.round(b.y) };
-        }
-        return { ok: false };
       });
-      if (r.ok) { clicked = true; log('点击头像(元素): ' + JSON.stringify(r)); break; }
-      await t.waitForTimeout(1000);
-    }
-    if (!clicked) {
-      log('元素未命中，改用坐标点击头像区域 (730,505)');
-      await t.mouse.click(730, 505);
-      clicked = true;
+
+      if (!hasAvatarHint) {
+        log('既没有"立即登录"按钮也没有头像授权入口（需要扫码），按约定放弃本次。');
+        await t.screenshot({ path: path.join(__dirname, 'need-scan.png') }).catch(() => {});
+        markNeedScan('钉钉登录态已过期，需要到机器前运行 setup.bat 扫码一次');
+        await ctx.close();
+        process.exit(2);
+      }
+
+      // 点击头像：优先找背景图/图片容器（约 100~170px），找不到则坐标点击头像区
+      let clicked = false;
+      for (let i = 0; i < 10; i++) {
+        const r = await t.evaluate(() => {
+          const els = [...document.querySelectorAll('.app-qr-login-page div, .app-qr-login-page img')];
+          const cand = els.find((el) => {
+            const b = el.getBoundingClientRect();
+            const s = getComputedStyle(el);
+            const bg = s.backgroundImage && s.backgroundImage !== 'none';
+            return b.width >= 100 && b.width <= 170 && b.height >= 100 && b.height <= 170 && (bg || el.tagName === 'IMG');
+          });
+          if (cand) {
+            const b = cand.getBoundingClientRect();
+            cand.click();
+            return { ok: true, tag: cand.tagName, cls: (cand.className || '').slice(0, 40), w: Math.round(b.width), x: Math.round(b.x), y: Math.round(b.y) };
+          }
+          return { ok: false };
+        });
+        if (r.ok) { clicked = true; log('点击头像(元素): ' + JSON.stringify(r)); break; }
+        await t.waitForTimeout(1000);
+      }
+      if (!clicked) {
+        log('元素未命中，改用坐标点击头像区域 (730,505)');
+        await t.mouse.click(730, 505);
+        clicked = true;
+      }
     }
 
-    // 等确认按钮出现
-    let found = false;
-    for (let i = 0; i < 24; i++) {
+    // 等确认按钮出现（情况 A 立即就有；情况 B 点头像后出现）
+    let found = confirmReady;
+    for (let i = 0; i < 24 && !found; i++) {
       await t.waitForTimeout(500);
-      found = await t.evaluate(() =>
-        [...document.querySelectorAll('.module-confirm-button')].some((el) => {
-          const r = el.getBoundingClientRect();
-          return r.width > 0 && r.height > 0;
-        })
-      );
-      if (found) break;
+      found = await confirmButtonVisible(t);
     }
     log('确认按钮出现: ' + found);
     if (!found) {

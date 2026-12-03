@@ -93,7 +93,15 @@ const LOCK = path.join(__dirname, 'portal-login.lock');
 
     if (has) {
       await t.waitForTimeout(2000);
-      // 点头像（无论当前是否联网，都要把授权流程走完）
+      // 情况 A：页面已直接给出"立即登录"按钮就跳过点头像
+      const confirmAlready = await t.evaluate(() =>
+        [...document.querySelectorAll('.module-confirm-button')].some((el) => {
+          const b = el.getBoundingClientRect();
+          return b.width > 0 && b.height > 0;
+        })
+      ).catch(() => false);
+      // 情况 B：点头像（无论当前是否联网，都要把授权流程走完）
+      if (!confirmAlready) {
       await t.evaluate(() => {
         const els = [...document.querySelectorAll('.app-qr-login-page div, .app-qr-login-page img')];
         const cand = els.find((el) => {
@@ -104,6 +112,7 @@ const LOCK = path.join(__dirname, 'portal-login.lock');
         });
         cand && cand.click();
       });
+      }
       let found = false;
       for (let i = 0; i < 30; i++) {
         await t.waitForTimeout(500);
