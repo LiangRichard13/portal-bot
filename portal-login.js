@@ -76,6 +76,27 @@ function markCrashed() {
 }
 process.on('exit', markCrashed);
 
+const STATE = path.join(__dirname, 'login-state.json');
+async function restoreState(ctx) {
+  try {
+    const s = JSON.parse(fs.readFileSync(STATE, 'utf8'));
+    if (Array.isArray(s.cookies) && s.cookies.length) await ctx.addCookies(s.cookies);
+    if (Array.isArray(s.origins)) {
+      for (const o of s.origins) {
+        const items = Object.fromEntries((o.localStorage || []).map((x) => [x.name, x.value]));
+        await ctx.addInitScript(({ origin, items }) => {
+          try {
+            if (location.origin === origin) {
+              for (const k in items) localStorage.setItem(k, items[k]);
+            }
+          } catch {}
+        }, { origin: o.origin, items });
+      }
+    }
+    log('已恢复登录态：' + ((s.cookies || []).length) + ' cookies, ' + ((s.origins || []).length) + ' 个 origin');
+  } catch {}
+}
+
 const LOCK = path.join(__dirname, 'portal-login.lock');
 (function acquireLock() {
   try {
@@ -98,6 +119,7 @@ const LOCK = path.join(__dirname, 'portal-login.lock');
   }
 
   const ctx = await launchContext();
+  await restoreState(ctx);
 
   try {
     const page = ctx.pages()[0] || (await ctx.newPage());

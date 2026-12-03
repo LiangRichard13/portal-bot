@@ -66,7 +66,6 @@ const LOCK = path.join(__dirname, 'portal-login.lock');
     let has = await avatarVisible(t);
 
     if (!has) {
-      const desktop = path.join(process.env.USERPROFILE || '.', 'Desktop', 'portal-login-qrcode.png');
       console.log('');
       console.log('未检测到已登录的钉钉头像，需要扫码一次。');
       console.log('>>> 手机扫码后，请务必在手机上点“确认登录” <<<');
@@ -75,12 +74,13 @@ const LOCK = path.join(__dirname, 'portal-login.lock');
           await t.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
           await t.waitForTimeout(4000);
         }
-        const shot = path.join(__dirname, 'login-qrcode.png');
+        const shot = path.join(__dirname, 'login-qrcode-' + (round + 1) + '.png');
+        const desktop = path.join(process.env.USERPROFILE || '.', 'Desktop', 'portal-login-qrcode-' + (round + 1) + '.png');
         await t.screenshot({ path: shot }).catch(() => {});
         try { fs.copyFileSync(shot, desktop); } catch {}
         try { require('child_process').exec('start "" "' + desktop + '"'); } catch {}
-        console.log('第 ' + (round + 1) + '/6 轮二维码已打开: ' + desktop + '（30 秒内扫码并在手机确认）');
-        for (let i = 0; i < 15; i++) {
+        console.log('第 ' + (round + 1) + '/6 轮二维码已打开: ' + desktop + '（45 秒内扫码并在手机确认）');
+        for (let i = 0; i < 22; i++) {
           await t.waitForTimeout(2000);
           if (await avatarVisible(t)) { has = true; break; }
           if (/homepage|success/i.test(t.url())) { has = true; break; }
@@ -129,6 +129,8 @@ const LOCK = path.join(__dirname, 'portal-login.lock');
       }
       // 给钉钉/浏览器足够时间写入登录态
       await t.waitForTimeout(10000);
+      await ctx.storageState({ path: path.join(__dirname, 'login-state.json') }).catch(() => {});
+      console.log('登录态已导出到 login-state.json');
     }
     console.log('初始化结束，登录态已保存到 profile 目录。');
   } catch (e) {

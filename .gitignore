@@ -6,6 +6,7 @@ profile/
 
 # 本地配置（含自己单位的 Portal 地址）
 config.json
+login-state.json
 
 # 运行时文件
 *.pid
@@ -16,7 +17,7 @@ heartbeat.txt
 install-task-result.log
 
 # 二维码 / 调试截图
-login-qrcode.png
+login-qrcode*.png
 need-scan.png
 no-confirm.png
 fail.png
