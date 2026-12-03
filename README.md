@@ -48,7 +48,11 @@ copy config.example.json config.json
 {
   "portalUrl": "http://2.2.2.2/ac_portal/<模板ID>/pc.html?template=<模板ID>&tabs=dingtalk&vlanid=0",
   "browserChannel": "chrome",
-  "checkIntervalMinutes": 2
+  "checkIntervalMinutes": 2,
+  "dingtalk": {
+    "account": "手机号",
+    "password": "钉钉密码"
+  }
 }
 ```
 
@@ -57,6 +61,8 @@ copy config.example.json config.json
 也可以不写 `config.json`，改用环境变量 `PORTAL_URL`。
 
 `checkIntervalMinutes` 为检查间隔（分钟），`browserChannel` 可填 `chrome` 或 `msedge`。
+
+> `dingtalk` 字段用于登录态失效时的**自动重新登录**（账号密码方式，无需人工扫码）。密码以明文保存在本地 `config.json`——该文件已被 `.gitignore` 排除，请勿提交或分享给他人。
 
 ## 首次初始化（扫码一次）
 
@@ -129,7 +135,7 @@ cscript start-daemon.vbs
 - 开着 VPN / 代理，出口 IP 或网络环境发生变化；
 - 钉钉自身的风控策略变化。
 
-处理办法：先关闭 VPN / 代理，再执行 `node setup.js` 初始化一次；若仍然频繁失效，说明该环境下无法做到完全免扫码，建议走单位网络的 MAC 免认证或延长认证有效期。
+处理办法：在 `config.json` 里配置 `dingtalk.account/password`，登录态失效时脚本会自动用账密重新登录；若触发钉钉滑块/安全验证，仍需人工处理一次。若仍然频繁失效，建议走单位网络的 MAC 免认证或延长认证有效期。
 
 脚本启动浏览器时已加 `--no-proxy-server` 直连，但若系统启用了 TUN / 全局代理，仍可能受影响。
 

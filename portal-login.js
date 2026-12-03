@@ -1,8 +1,9 @@
-// 深信服 AC Portal 自动认证（钉钉免扫码版）
+// 深信服 AC Portal 自动认证（钉钉免扫码 + 账密兜底版）
 // 用法：
 //   node portal-login.js          # 自动：先测网络，未联网才登录
 //   node portal-login.js --force  # 不论是否联网，强制走一遍登录（调试用）
 const { chromium } = require('playwright');
+const { accountPasswordLogin } = require('./dingtalk-login');
 const fs = require('fs');
 const path = require('path');
 
@@ -13,8 +14,10 @@ const PORTAL = process.env.PORTAL_URL || CFG.portalUrl ||
   'http://2.2.2.2/ac_portal/REPLACE_WITH_TEMPLATE_ID/pc.html?template=REPLACE_WITH_TEMPLATE_ID&tabs=dingtalk&vlanid=0';
 const PROFILE = path.join(__dirname, 'profile');
 const LOG = path.join(__dirname, 'portal-login.log');
+const STATE = path.join(__dirname, 'login-state.json');
 const FORCE = process.argv.includes('--force');
 const MARK = path.join(process.env.USERPROFILE || '.', 'Desktop', 'NEED_SCAN.txt');
+const ACCT = (CFG.dingtalk && CFG.dingtalk.account && CFG.dingtalk.password) ? CFG.dingtalk : null;
 
 function markNeedScan(msg) { try { fs.writeFileSync(MARK, `[${new Date().toISOString()}] ${msg}\r\n`); } catch {} }
 function clearMark() { try { fs.unlinkSync(MARK); } catch {} }
@@ -76,7 +79,6 @@ function markCrashed() {
 }
 process.on('exit', markCrashed);
 
-const STATE = path.join(__dirname, 'login-state.json');
 async function restoreState(ctx) {
   try {
     const s = JSON.parse(fs.readFileSync(STATE, 'utf8'));
@@ -111,7 +113,8 @@ const LOCK = path.join(__dirname, 'portal-login.lock');
   } catch {}
 })();
 
-// "立即登录"确认按钮是否可见（两种 UI 形态的最终动作）
+// —— 页面元素 helpers ——
+
 async function confirmButtonVisible(t) {
   return t.evaluate(() =>
     [...document.querySelectorAll('.module-confirm-button')].some((el) => {
@@ -120,6 +123,54 @@ async function confirmButtonVisible(t) {
     })
   ).catch(() => false);
 }
+
+async function avatarHintVisible(t) {
+  return t.evaluate(() => {
+    const pages = [...document.querySelectorAll('.app-qr-login-page')];
+    return pages.some((p) => {
+      const r = p.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && /点击头像授权登录/.test(p.innerText || '');
+    });
+  }).catch(() => false);
+}
+
+async function clickAvatar(t) {
+  for (let i = 0; i < 10; i++) {
+    const r = await t.evaluate(() => {
+      const els = [...document.querySelectorAll('.app-qr-login-page div, .app-qr-login-page img')];
+      const cand = els.find((el) => {
+        const b = el.getBoundingClientRect();
+        const s = getComputedStyle(el);
+        const bg = s.backgroundImage && s.backgroundImage !== 'none';
+        return b.width >= 100 && b.width <= 170 && b.height >= 100 && b.height <= 170 && (bg || el.tagName === 'IMG');
+      });
+      if (cand) {
+        const b = cand.getBoundingClientRect();
+        cand.click();
+        return { ok: true, tag: cand.tagName, cls: (cand.className || '').slice(0, 40), w: Math.round(b.width), x: Math.round(b.x), y: Math.round(b.y) };
+      }
+      return { ok: false };
+    }).catch(() => ({ ok: false }));
+    if (r.ok) { log('点击头像(元素): ' + JSON.stringify(r)); return true; }
+    await t.waitForTimeout(1000);
+  }
+  log('元素未命中，改用坐标点击头像区域 (730,505)');
+  await t.mouse.click(730, 505).catch(() => {});
+  return true;
+}
+
+async function clickConfirmButton(t) {
+  await t.evaluate(() => {
+    const btn = [...document.querySelectorAll('.module-confirm-button')].find((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    btn && btn.click();
+  }).catch(() => {});
+  log('已点击"立即登录"');
+}
+
+// —— 主流程 ——
 
 (async () => {
   if (!FORCE && (await isOnline())) {
@@ -150,90 +201,86 @@ async function confirmButtonVisible(t) {
     await t.waitForTimeout(5000);
     log('钉钉页: ' + t.url());
 
-    // 情况 A：授权页直接给出"立即登录"按钮，无需点头像
-    let confirmReady = await confirmButtonVisible(t);
-    if (confirmReady) log('页面直接提供"立即登录"按钮');
+    // 最多两轮：第一轮尝试现有登录态；若不可用且配置了账密，账密登录后再试一轮
+    for (let attempt = 0; attempt < 2; attempt++) {
+      // 情况 A：授权页直接给出"立即登录"按钮
+      let confirmReady = await confirmButtonVisible(t);
+      if (confirmReady) log('页面直接提供"立即登录"按钮');
 
-    // 情况 B：头像授权页 -> 点头像 -> 等确认按钮
-    if (!confirmReady) {
-      const hasAvatarHint = await t.evaluate(() => {
-        const pages = [...document.querySelectorAll('.app-qr-login-page')];
-        return pages.some((p) => {
-          const r = p.getBoundingClientRect();
-          return r.width > 0 && r.height > 0 && /点击头像授权登录/.test(p.innerText || '');
-        });
-      });
-
-      if (!hasAvatarHint) {
-        log('既没有"立即登录"按钮也没有头像授权入口（需要扫码），按约定放弃本次。');
-        await t.screenshot({ path: path.join(__dirname, 'need-scan.png') }).catch(() => {});
-        markNeedScan('钉钉登录态已过期，需要到机器前运行 setup.bat 扫码一次');
-        await ctx.close();
-        process.exit(2);
+      let wentAvatar = false;
+      // 情况 B：头像授权页 -> 点头像
+      if (!confirmReady) {
+        const hasAvatarHint = await avatarHintVisible(t);
+        if (hasAvatarHint) {
+          wentAvatar = await clickAvatar(t);
+        }
       }
 
-      // 点击头像：优先找背景图/图片容器（约 100~170px），找不到则坐标点击头像区
-      let clicked = false;
-      for (let i = 0; i < 10; i++) {
-        const r = await t.evaluate(() => {
-          const els = [...document.querySelectorAll('.app-qr-login-page div, .app-qr-login-page img')];
-          const cand = els.find((el) => {
-            const b = el.getBoundingClientRect();
-            const s = getComputedStyle(el);
-            const bg = s.backgroundImage && s.backgroundImage !== 'none';
-            return b.width >= 100 && b.width <= 170 && b.height >= 100 && b.height <= 170 && (bg || el.tagName === 'IMG');
-          });
-          if (cand) {
-            const b = cand.getBoundingClientRect();
-            cand.click();
-            return { ok: true, tag: cand.tagName, cls: (cand.className || '').slice(0, 40), w: Math.round(b.width), x: Math.round(b.x), y: Math.round(b.y) };
+      if (confirmReady || wentAvatar) {
+        // 等确认按钮出现
+        let found = confirmReady;
+        for (let i = 0; i < 24 && !found; i++) {
+          await t.waitForTimeout(500);
+          found = await confirmButtonVisible(t);
+        }
+        log('确认按钮出现: ' + found);
+        if (found) {
+          await clickConfirmButton(t);
+
+          // 验证
+          let ok = false;
+          for (let i = 0; i < 20; i++) {
+            await t.waitForTimeout(1500);
+            if (await isOnline()) { ok = true; break; }
+            if (/homepage|success/i.test(t.url())) { ok = true; break; }
           }
-          return { ok: false };
-        });
-        if (r.ok) { clicked = true; log('点击头像(元素): ' + JSON.stringify(r)); break; }
-        await t.waitForTimeout(1000);
+          log(ok ? '认证成功' : '认证未确认成功');
+          if (ok) {
+            clearMark();
+            await ctx.storageState({ path: STATE }).catch(() => {});
+            log('登录态已更新到 login-state.json');
+          }
+          await ctx.close();
+          process.exit(ok ? 0 : 3);
+        }
+        // 没出现确认按钮 → 继续往下（可能需要重新登录）
       }
-      if (!clicked) {
-        log('元素未命中，改用坐标点击头像区域 (730,505)');
-        await t.mouse.click(730, 505);
-        clicked = true;
-      }
-    }
 
-    // 等确认按钮出现（情况 A 立即就有；情况 B 点头像后出现）
-    let found = confirmReady;
-    for (let i = 0; i < 24 && !found; i++) {
-      await t.waitForTimeout(500);
-      found = await confirmButtonVisible(t);
-    }
-    log('确认按钮出现: ' + found);
-    if (!found) {
-      await t.screenshot({ path: path.join(__dirname, 'no-confirm.png') }).catch(() => {});
+      // 情况 C：账号密码登录（第二轮不再重复）
+      if (attempt === 0 && ACCT) {
+        log('现有登录态不可用，尝试账号密码登录...');
+        const r = await accountPasswordLogin(t, ACCT);
+        if (r.captcha) {
+          log('账密登录被安全验证拦截: ' + r.reason);
+          await t.screenshot({ path: path.join(__dirname, 'captcha.png') }).catch(() => {});
+          markNeedScan('钉钉触发滑块/安全验证，需要人工登录一次');
+          await ctx.close();
+          process.exit(4);
+        }
+        if (!r.ok) {
+          log('账密登录失败: ' + r.reason);
+          await t.screenshot({ path: path.join(__dirname, 'acct-login-fail.png') }).catch(() => {});
+          markNeedScan('钉钉账密登录失败：' + r.reason);
+          await ctx.close();
+          process.exit(2);
+        }
+        log('账密登录已提交，等待授权页...');
+        await t.waitForTimeout(5000);
+        continue; // 回到顶部，用登录好的会话走 A/B 授权
+      }
+
+      // 未配置账密，或第二轮仍失败
+      if (!ACCT) {
+        log('未配置钉钉账密（config.json 的 dingtalk 字段），按约定放弃本次。');
+        markNeedScan('钉钉登录态已过期，且未配置账密：编辑 config.json 后可自动重登');
+      } else {
+        log('账密登录后仍未能完成授权，按约定放弃本次。');
+        await t.screenshot({ path: path.join(__dirname, 'need-scan.png') }).catch(() => {});
+        markNeedScan('账密登录后授权未完成，需要人工检查');
+      }
       await ctx.close();
-      process.exit(5);
+      process.exit(2);
     }
-
-    // 点"立即登录"
-    await t.evaluate(() => {
-      const btn = [...document.querySelectorAll('.module-confirm-button')].find((el) => {
-        const r = el.getBoundingClientRect();
-        return r.width > 0 && r.height > 0;
-      });
-      btn && btn.click();
-    });
-    log('已点击"立即登录"');
-
-    // 验证
-    let ok = false;
-    for (let i = 0; i < 20; i++) {
-      await t.waitForTimeout(1500);
-      if (await isOnline()) { ok = true; break; }
-      if (/homepage|success/i.test(t.url())) { ok = true; break; }
-    }
-    log(ok ? '认证成功' : '认证未确认成功');
-    if (ok) clearMark();
-    await ctx.close();
-    process.exit(ok ? 0 : 3);
   } catch (e) {
     log('异常: ' + e.message);
     await ctx.close().catch(() => {});
