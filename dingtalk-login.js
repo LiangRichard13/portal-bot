@@ -6,9 +6,20 @@
 const PAGE = {
   clickTabAccount() {
     const els = [...document.querySelectorAll('div,span,button,li,a')];
-    const el = els.find((e) => e.children.length === 0 && /^账号登录$/.test((e.textContent || '').trim()));
-    if (el) { el.click(); return true; }
-    return false;
+    const el = els.find((e) => {
+      const t = (e.textContent || '').trim();
+      if (!/^账号登录$/.test(t)) return false;
+      // 叶子节点，或子节点均无文本（兼容 tab 内有装饰元素的情况）
+      const hasTextChildren = [...e.children].some((c) => (c.textContent || '').trim());
+      return !hasTextChildren;
+    });
+    if (!el) return false;
+    const b = el.getBoundingClientRect();
+    const opts = { bubbles: true, cancelable: true, clientX: b.x + b.width / 2, clientY: b.y + b.height / 2, button: 0 };
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      el.dispatchEvent(new MouseEvent(type, opts));
+    }
+    return true;
   },
   checkOption(prefix) {
     const els = [...document.querySelectorAll('label, span, div')];

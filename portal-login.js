@@ -5,6 +5,7 @@
 // 每次运行结果都会追加到 events.log（JSONL），供 node diagnose.js 汇总排查。
 const { chromium } = require('playwright');
 const { accountPasswordLogin } = require('./dingtalk-login');
+const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -18,10 +19,8 @@ const LOG = path.join(__dirname, 'portal-login.log');
 const EVENTS = path.join(__dirname, 'events.log');
 const STATE = path.join(__dirname, 'login-state.json');
 const FORCE = process.argv.includes('--force');
-// 测试钩子：PORTAL_TEST_ACCOUNT=1 时跳过 SSO/登录态，强制验证账密登录路径
-const TEST_ACCOUNT = process.env.PORTAL_TEST_ACCOUNT === '1';
-const ACCT = (CFG.dingtalk && CFG.dingtalk.account && CFG.dingtalk.password) ? CFG.dingtalk : null;
 const FAIL_MARK = path.join(process.env.USERPROFILE || '.', 'Desktop', 'PORTAL_BOT_FAIL.txt');
+const ACCT = (CFG.dingtalk && CFG.dingtalk.account && CFG.dingtalk.password) ? CFG.dingtalk : null;
 
 const DEBUG_SHOTS = ['need-scan.png', 'no-confirm.png', 'captcha.png', 'acct-login-fail.png'];
 
@@ -207,14 +206,43 @@ async function clickAvatar(t) {
 }
 
 async function clickConfirmButton(t) {
+  // 增强派发：完整鼠标事件序列，兼容监听 pointer 事件的 React 组件
   await t.evaluate(() => {
     const btn = [...document.querySelectorAll('.module-confirm-button')].find((el) => {
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.height > 0;
     });
-    btn && btn.click();
+    if (!btn) return;
+    const b = btn.getBoundingClientRect();
+    const opts = { bubbles: true, cancelable: true, clientX: b.x + b.width / 2, clientY: b.y + b.height / 2, button: 0 };
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      btn.dispatchEvent(new MouseEvent(type, opts));
+    }
   }).catch(() => {});
   log('已点击"立即登录"');
+}
+
+// 打开钉钉授权页（带 popup 重试：0 点断网时 get_auth_url 可能慢/失败，导致点击后停留在 portal 页）
+async function openDingTalkPage(ctx, page) {
+  for (let i = 0; i < 3; i++) {
+    const popP = ctx.waitForEvent('page', { timeout: 15000 }).catch(() => null);
+    await page.evaluate(() => document.querySelector('div[mode-type="dingtalk"]')?.click());
+    const pop = await popP;
+    if (pop) {
+      await pop.waitForLoadState('domcontentloaded').catch(() => {});
+      await pop.waitForTimeout(5000);
+      const url = pop.url();
+      if (/dingtalk/i.test(url)) return { t: pop, url };
+      log('popup 是 portal 页而非钉钉页（第 ' + (i + 1) + ' 次），重试...');
+      await pop.close().catch(() => {});
+    } else {
+      await page.waitForTimeout(3000);
+      if (/dingtalk/i.test(page.url())) return { t: page, url: page.url() };
+      log('未捕获 popup 且主页面未跳转（第 ' + (i + 1) + ' 次），重试点击钉钉图标...');
+    }
+    await page.waitForTimeout(2000);
+  }
+  return { t: page, url: page.url() };
 }
 
 // —— 主流程 ——
@@ -253,30 +281,23 @@ async function clickConfirmButton(t) {
       done(0, { result: 'page_logged_in', reason: 'portal 页面显示已登录' });
     }
 
-    // 点钉钉图标（DOM 原生 click，规避兼容问题）
-    const popP = ctx.waitForEvent('page', { timeout: 12000 }).catch(() => null);
-    await page.evaluate(() => document.querySelector('div[mode-type="dingtalk"]')?.click());
-    const t = (await popP) || page;
-    await t.waitForLoadState('domcontentloaded').catch(() => {});
-    await t.waitForTimeout(5000);
-    log('钉钉页: ' + t.url());
+    const opened = await openDingTalkPage(ctx, page);
+    const t = opened.t;
+    log('钉钉页: ' + opened.url);
 
     // 最多两轮：第一轮尝试现有登录态；若不可用且配置了账密，账密登录后再试一轮
     for (let attempt = 0; attempt < 2; attempt++) {
       let authPath = 'none';
 
-      // 测试钩子：PORTAL_TEST_ACCOUNT=1 时跳过 SSO/登录态，强制验证账密路径
-      if (TEST_ACCOUNT) log('测试模式：跳过 SSO/登录态路径，直接走账密登录');
-
       // 情况 A：授权页直接给出"立即登录"按钮
-      let confirmReady = TEST_ACCOUNT ? false : await confirmButtonVisible(t);
+      let confirmReady = await confirmButtonVisible(t);
       if (confirmReady) {
         log('页面直接提供"立即登录"按钮');
         authPath = 'direct_button';
       }
 
       // 情况 B：头像授权页 -> 点头像
-      if (!confirmReady && !TEST_ACCOUNT) {
+      if (!confirmReady) {
         const hasAvatarHint = await avatarHintVisible(t);
         if (hasAvatarHint) {
           authPath = 'avatar';
@@ -297,13 +318,33 @@ async function clickConfirmButton(t) {
         if (found) {
           await clickConfirmButton(t);
 
-          // 验证
+          // 验证：先等 30 秒；未确认则刷新 DNS（排除缓存误判）再等；再重试点击一次
           let ok = false;
           for (let i = 0; i < 20; i++) {
             await t.waitForTimeout(1500);
             if (await isOnline()) { ok = true; break; }
             if (/homepage|success/i.test(t.url())) { ok = true; break; }
           }
+          if (!ok) {
+            try {
+              execSync('ipconfig /flushdns', { timeout: 15000, windowsHide: true });
+              log('已刷新 DNS 缓存（排除劫持缓存误判）');
+            } catch {}
+            for (let i = 0; i < 10; i++) {
+              await t.waitForTimeout(3000);
+              if (await isOnline()) { ok = true; break; }
+            }
+          }
+          if (!ok) {
+            log('重试点击"立即登录"...');
+            await clickConfirmButton(t);
+            for (let i = 0; i < 20; i++) {
+              await t.waitForTimeout(1500);
+              if (await isOnline()) { ok = true; break; }
+              if (/homepage|success/i.test(t.url())) { ok = true; break; }
+            }
+          }
+
           log(ok ? '认证成功' : '认证未确认成功');
           if (ok) {
             clearFailMark();
@@ -312,7 +353,31 @@ async function clickConfirmButton(t) {
             log('登录态已更新到 login-state.json');
             done(0, { result: 'ok', authPath, reason: '认证成功' });
           }
-          done(3, { result: 'unconfirmed', authPath, reason: '点击登录后未确认联网（可能 AC 侧异常）' });
+
+          // —— 未确认：截图留证 + 滑块/短信/错误提示检测（精确归因）——
+          const env = await t.evaluate(() => {
+            const txt = (document.body.innerText || '').slice(0, 3000);
+            return {
+              slider: /拖动滑块|滑块验证|安全验证/.test(txt) || !!document.querySelector('iframe[src*="captcha"], [class*="slider_verify"], [id*="nc_"]'),
+              sms: /验证码|短信|校验码/.test(txt),
+              errText: ((document.querySelector('[class*="error"], [class*="toast"], [class*="msg"], [class*="tip"], [class*="alert"]') || {}).innerText || '').trim().slice(0, 100),
+              bodySnippet: txt.slice(0, 200),
+            };
+          }).catch(() => ({}));
+          await t.screenshot({ path: path.join(__dirname, 'unconfirmed-' + Date.now() + '.png') }).catch(() => {});
+          log('未确认时页面状态: ' + JSON.stringify(env));
+
+          if (env.slider) {
+            markFail('钉钉风控滑块', '点击立即登录后出现滑块验证（0 点异常掉线触发风控）',
+              '人工在浏览器打开任意网页跳认证页，拖动滑块登录一次即可恢复');
+            done(4, { result: 'captcha', authPath, reason: '点击立即登录后触发滑块验证' });
+          }
+          if (env.sms) {
+            markFail('钉钉短信/验证码验证', '点击立即登录后要求验证码',
+              '人工在浏览器完成一次登录验证即可恢复');
+            done(4, { result: 'captcha', authPath, reason: '点击立即登录后要求短信/验证码验证' });
+          }
+          done(3, { result: 'unconfirmed', authPath, reason: env.errText || env.bodySnippet || '点击立即登录后未确认联网（截图 unconfirmed-*.png 可分析页面）' });
         }
         // 没出现确认按钮 → 继续往下（可能需要重新登录）
       }
@@ -324,24 +389,20 @@ async function clickConfirmButton(t) {
         if (r.captcha) {
           log('账密登录被安全验证拦截: ' + r.reason);
           await t.screenshot({ path: path.join(__dirname, 'captcha.png') }).catch(() => {});
-          markFail('滑块/安全验证', r.reason, '用浏览器打开任意网页跳到认证页，人工完成一次钉钉登录；之后自动授权即可恢复');
-          done(4, { result: 'captcha', reason: r.reason });
+          markFail('钉钉风控滑块', '账密登录触发滑块/安全验证：' + r.reason,
+            '人工在浏览器打开任意网页跳认证页，完成一次登录（含滑块）即可恢复');
+          done(4, { result: 'captcha', authPath: 'account', reason: r.reason });
         }
         if (!r.ok) {
           log('账密登录失败: ' + r.reason);
           await t.screenshot({ path: path.join(__dirname, 'acct-login-fail.png') }).catch(() => {});
-          markFail('账号密码登录失败', r.reason, '检查 config.json 的 dingtalk.account/password 是否正确；修正后等待下次自动重试，或运行 node portal-login.js --force');
-          done(2, { result: 'account_fail', reason: r.reason });
+          markFail('账号密码登录失败', r.reason,
+            '检查 config.json 的 dingtalk.account/password 是否正确；修正后等待下次自动重试，或运行 node portal-login.js --force');
+          done(2, { result: 'account_fail', authPath: 'account', reason: r.reason });
         }
         log('账密登录已提交，等待授权页...');
         await t.waitForTimeout(5000);
         continue; // 回到顶部，用登录好的会话走 A/B 授权
-      }
-
-      // 测试模式：第一轮账密提交后，第二轮检查授权是否完成
-      if (attempt === 0 && TEST_ACCOUNT) {
-        await t.waitForTimeout(5000);
-        continue;
       }
 
       // 未配置账密，或第二轮仍失败
@@ -349,10 +410,9 @@ async function clickConfirmButton(t) {
         log('未配置钉钉账密（config.json 的 dingtalk 字段），按约定放弃本次。');
         await t.screenshot({ path: path.join(__dirname, 'need-scan.png') }).catch(() => {});
         markFail('登录态失效且未配置账密', 'config.json 中没有 dingtalk.account/password', '编辑 config.json 填入钉钉手机号和密码，之后即可全自动重登；或运行 node setup.js 扫码');
-        done(2, { result: 'need_scan', reason: '登录态失效且未配置账密' });
+        done(2, { result: 'need_scan', authPath: 'none', reason: '登录态失效且未配置账密' });
       } else {
         log('账密登录后仍未能完成授权，按约定放弃本次。');
-        // 抓取钉钉页面的错误提示（密码错误/账号不存在/验证码等），用于精确归因
         const pageErr = await t.evaluate(() => {
           const els = [...document.querySelectorAll('[class*="error"], [class*="toast"], [class*="msg"], [class*="tip"], [class*="alert"]')];
           const texts = els.map((e) => (e.innerText || '').trim())
@@ -365,20 +425,6 @@ async function clickConfirmButton(t) {
         done(2, { result: 'auth_incomplete', authPath: 'account', reason });
       }
     }
-
-    // 循环耗尽后的最终判定
-    const finalOnline = await isOnline();
-    if (finalOnline) {
-      log('最终判定：已联网，认证完成');
-      clearFailMark();
-      cleanupDebugShots();
-      await ctx.storageState({ path: STATE }).catch(() => {});
-      log('登录态已更新到 login-state.json');
-      done(0, { result: 'ok', authPath: 'account_fallback', reason: '最终判定已联网' });
-    }
-    await t.screenshot({ path: path.join(__dirname, 'need-scan.png') }).catch(() => {});
-    markFail('自动登录未完成', '两轮尝试后仍未联网', '查看 need-scan.png 截图；运行 node diagnose.js 查看历史事件');
-    done(2, { result: 'auth_incomplete', reason: '两轮尝试后仍未联网' });
   } catch (e) {
     log('异常: ' + e.message);
     await ctx.close().catch(() => {});
