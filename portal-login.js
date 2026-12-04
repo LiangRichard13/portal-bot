@@ -19,6 +19,8 @@ const LOG = path.join(__dirname, 'portal-login.log');
 const EVENTS = path.join(__dirname, 'events.log');
 const STATE = path.join(__dirname, 'login-state.json');
 const FORCE = process.argv.includes('--force');
+// 测试钩子：PORTAL_TEST_ACCOUNT=1 时跳过 SSO/登录态，强制验证账密登录路径
+const TEST_ACCOUNT = process.env.PORTAL_TEST_ACCOUNT === '1';
 const FAIL_MARK = path.join(process.env.USERPROFILE || '.', 'Desktop', 'PORTAL_BOT_FAIL.txt');
 const ACCT = (CFG.dingtalk && CFG.dingtalk.account && CFG.dingtalk.password) ? CFG.dingtalk : null;
 
@@ -235,12 +237,13 @@ async function openDingTalkPage(ctx, page) {
       await pop.waitForLoadState('domcontentloaded').catch(() => {});
       await pop.waitForTimeout(5000);
       const url = pop.url();
-      if (/dingtalk/i.test(url)) return { t: pop, url };
-      log('popup 是 portal 页而非钉钉页（第 ' + (i + 1) + ' 次），重试...');
+      // 必须是钉钉授权页域名（portal 子页 URL 含 tabs=dingtalk，不能用关键词误判）
+      if (/login\.dingtalk\.com/i.test(url)) return { t: pop, url };
+      log('popup 不是钉钉授权页（第 ' + (i + 1) + ' 次）: ' + url.slice(0, 60) + '，重试...');
       await pop.close().catch(() => {});
     } else {
       await page.waitForTimeout(3000);
-      if (/dingtalk/i.test(page.url())) return { t: page, url: page.url() };
+      if (/login\.dingtalk\.com/i.test(page.url())) return { t: page, url: page.url() };
       log('未捕获 popup 且主页面未跳转（第 ' + (i + 1) + ' 次），重试点击钉钉图标...');
     }
     await page.waitForTimeout(2000);
@@ -298,15 +301,21 @@ async function openDingTalkPage(ctx, page) {
     for (let attempt = 0; attempt < 2; attempt++) {
       let authPath = 'none';
 
+      // 测试钩子：PORTAL_TEST_ACCOUNT=1 时跳过 SSO/登录态，强制验证账密路径
+      if (TEST_ACCOUNT) log('测试模式：跳过 SSO/登录态路径，直接走账密登录');
+
+      // 测试模式第一轮（attempt=0）：跳过 A/B（无登录态），直接走账密；第二轮正常检测授权结果
+      const skipAB = TEST_ACCOUNT && attempt === 0;
+
       // 情况 A：授权页直接给出"立即登录"按钮
-      let confirmReady = await confirmButtonVisible(t);
+      let confirmReady = skipAB ? false : await confirmButtonVisible(t);
       if (confirmReady) {
         log('页面直接提供"立即登录"按钮');
         authPath = 'direct_button';
       }
 
       // 情况 B：头像授权页 -> 点头像
-      if (!confirmReady) {
+      if (!confirmReady && !skipAB) {
         const hasAvatarHint = await avatarHintVisible(t);
         if (hasAvatarHint) {
           authPath = 'avatar';
@@ -391,8 +400,8 @@ async function openDingTalkPage(ctx, page) {
         // 没出现确认按钮 → 继续往下（可能需要重新登录）
       }
 
-      // 情况 C：账号密码登录（第二轮不再重复）
-      if (attempt === 0 && ACCT) {
+      // 情况 C：账号密码登录（仅测试模式第一轮；正常模式在 A/B 均不可用时兜底）
+      if (skipAB && ACCT) {
         log('现有登录态不可用，尝试账号密码登录...');
         const r = await accountPasswordLogin(t, ACCT);
         if (r.captcha) {
