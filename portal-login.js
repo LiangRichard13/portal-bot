@@ -445,7 +445,10 @@ async function openDingTalkPage(ctx, page) {
     }
   } catch (e) {
     log('异常: ' + e.message);
+    const brief = String(e.message || '').split('\n')[0].slice(0, 150);
+    markFail('脚本异常', brief,
+      '查看 portal-login.log 与 diagnose 报告；若为 ERR_CONNECTION_RESET 多为 portal 限流或网络异常，稍后自动重试即可');
     await ctx.close().catch(() => {});
-    done(1, { result: 'error', reason: e.message });
+    done(1, { result: 'error', reason: brief });
   }
 })();
