@@ -159,10 +159,14 @@ node diagnose.js
 
 ## 开着 VPN / 代理能用吗
 
-- **系统代理模式**（Clash Verge 默认）：不受影响。工具的浏览器已加 `--no-proxy-server` 强制直连，忘关代理也没关系；
-- **TUN / 全局模式**：会劫持所有流量，导致 Portal（2.2.2.2）打不开。两种处理：
-  1. 晚间让计划任务运行时关闭 TUN（或把代理切到「规则」模式）；
-  2. 一劳永逸——在代理软件的 `rules` 最前面加直连条目：
+**实测结论（2026-12-04）：开着 VPN/代理时自动认证会失败；关闭后一次成功。**
+
+原因：`2.2.2.2` 是公网 IP（不是私有地址），代理软件容易把它当公网流量转发给代理节点，而代理节点到不了单位内网的 Portal，表现为 `ERR_CONNECTION_RESET`、点钉钉图标无响应或页面空白。
+
+- **系统代理模式**：工具已加 `--no-proxy-server` 可绕过；
+- **TUN / 全局模式**：会劫持所有流量，`--no-proxy-server` 无效，必须处理：
+  1. **跑计划任务的时段（每晚 0 点后）确保 VPN 关闭**（最可靠）；
+  2. 或在代理软件 `rules` 最前面加直连条目，让 Portal 和内网永远直连：
 
 ```yaml
 rules:
@@ -172,7 +176,7 @@ rules:
   - DOMAIN-SUFFIX,dingtalk.com,DIRECT
 ```
 
-- `node portal-login.js` 每次运行前都会直连探测 Portal 可达性，被 TUN 劫持时会秒速在 `PORTAL_BOT_FAIL.txt` 归因，不会傻等超时；`node diagnose.js` 的报告里也有「代理 / TUN 环境检测」段落。
+- `node portal-login.js` 每次运行前都会直连探测 Portal 可达性，被代理劫持时会在 `PORTAL_BOT_FAIL.txt` 归因；`node diagnose.js` 的报告里也有「代理 / TUN 环境检测」段落。
 
 ## 常见问题
 
