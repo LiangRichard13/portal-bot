@@ -78,10 +78,13 @@ process.on('exit', () => {
 });
 
 async function launchContext() {
+  // 关键反检测：UA 不能带 HeadlessChrome 标识；排除 --enable-automation 让 navigator.webdriver=false
+  const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
   const opts = {
     headless: true,
     viewport: { width: 1280, height: 900 },
-    args: ['--no-first-run', '--no-default-browser-check', '--disable-blink-features=AutomationControlled', '--no-proxy-server', '--disable-session-crashed-bubble'],
+    ignoreDefaultArgs: ['--enable-automation'],
+    args: ['--no-first-run', '--no-default-browser-check', '--disable-blink-features=AutomationControlled', '--no-proxy-server', '--disable-session-crashed-bubble', '--user-agent=' + UA],
   };
   const channels = process.env.BROWSER_CHANNEL
     ? [process.env.BROWSER_CHANNEL]
@@ -182,7 +185,7 @@ async function avatarHintVisible(t) {
 
 async function clickAvatar(t) {
   for (let i = 0; i < 10; i++) {
-    const r = await t.evaluate(() => {
+    const pos = await t.evaluate(() => {
       const els = [...document.querySelectorAll('.app-qr-login-page div, .app-qr-login-page img')];
       const cand = els.find((el) => {
         const b = el.getBoundingClientRect();
@@ -190,14 +193,15 @@ async function clickAvatar(t) {
         const bg = s.backgroundImage && s.backgroundImage !== 'none';
         return b.width >= 100 && b.width <= 170 && b.height >= 100 && b.height <= 170 && (bg || el.tagName === 'IMG');
       });
-      if (cand) {
-        const b = cand.getBoundingClientRect();
-        cand.click();
-        return { ok: true, tag: cand.tagName, cls: (cand.className || '').slice(0, 40), w: Math.round(b.width), x: Math.round(b.x), y: Math.round(b.y) };
-      }
-      return { ok: false };
-    }).catch(() => ({ ok: false }));
-    if (r.ok) { log('点击头像(元素): ' + JSON.stringify(r)); return true; }
+      if (!cand) return null;
+      const b = cand.getBoundingClientRect();
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    }).catch(() => null);
+    if (pos) {
+      await t.mouse.click(pos.x, pos.y); // 真实可信点击（isTrusted=true）
+      log('点击头像(坐标): ' + JSON.stringify(pos));
+      return true;
+    }
     await t.waitForTimeout(1000);
   }
   log('元素未命中，改用坐标点击头像区域 (730,505)');
@@ -206,20 +210,19 @@ async function clickAvatar(t) {
 }
 
 async function clickConfirmButton(t) {
-  // 增强派发：完整鼠标事件序列，兼容监听 pointer 事件的 React 组件
-  await t.evaluate(() => {
+  const pos = await t.evaluate(() => {
     const btn = [...document.querySelectorAll('.module-confirm-button')].find((el) => {
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.height > 0;
     });
-    if (!btn) return;
-    const b = btn.getBoundingClientRect();
-    const opts = { bubbles: true, cancelable: true, clientX: b.x + b.width / 2, clientY: b.y + b.height / 2, button: 0 };
-    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
-      btn.dispatchEvent(new MouseEvent(type, opts));
-    }
-  }).catch(() => {});
-  log('已点击"立即登录"');
+    if (!btn) return null;
+    const r = btn.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  }).catch(() => null);
+  if (!pos) { log('未找到"立即登录"按钮'); return false; }
+  await t.mouse.click(pos.x, pos.y); // 真实可信点击（isTrusted=true）
+  log('已点击"立即登录"（坐标 ' + Math.round(pos.x) + ',' + Math.round(pos.y) + '）');
+  return true;
 }
 
 // 打开钉钉授权页（带 popup 重试：0 点断网时 get_auth_url 可能慢/失败，导致点击后停留在 portal 页）
@@ -255,6 +258,12 @@ async function openDingTalkPage(ctx, page) {
   }
 
   const ctx = await launchContext();
+  // 隐藏 navigator.webdriver 自动化标志（钉钉风控会检测）
+  await ctx.addInitScript(() => {
+    try {
+      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+    } catch {}
+  }).catch(() => {});
   await restoreState(ctx);
 
   try {
