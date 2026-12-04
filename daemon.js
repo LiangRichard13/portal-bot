@@ -7,9 +7,20 @@ const SCRIPT = path.join(__dirname, 'portal-login.js');
 const LOG = path.join(__dirname, 'daemon.log');
 const PIDFILE = path.join(__dirname, 'daemon.pid');
 const HEARTBEAT = path.join(__dirname, 'heartbeat.txt');
-const INTERVAL = 2 * 60 * 1000;
 const MAX_LOG = 5 * 1024 * 1024;
 const MAX_RUNNING = 5 * 60 * 1000;
+
+// 调度参数从 config.json 读取（与计划任务一致；缺省 00:05 起每 10 分钟，持续 2 小时）
+const CFG = (() => {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')); } catch { return {}; }
+})();
+const SCHED = (CFG.schedule && CFG.schedule.startTime) ? CFG.schedule : {};
+const START_MIN = (() => {
+  const [h, m] = String(SCHED.startTime || '00:05').split(':').map(Number);
+  return (isFinite(h) ? h : 0) * 60 + (isFinite(m) ? m : 5);
+})();
+const DURATION_MIN = (SCHED.durationHours || 2) * 60;
+const INTERVAL = (SCHED.intervalMinutes || 10) * 60 * 1000;
 
 function log(m) {
   const line = `[${new Date().toISOString()}] ${m}`;
@@ -44,7 +55,7 @@ let runningSince = 0;
 function inNightlyWindow() {
   const now = new Date();
   const mins = now.getHours() * 60 + now.getMinutes();
-  return mins >= 0 && mins <= 120;
+  return mins >= START_MIN && mins <= START_MIN + DURATION_MIN;
 }
 
 function tick(force) {
@@ -65,7 +76,7 @@ function tick(force) {
   });
 }
 
-log('daemon 启动 pid=' + process.pid + '，间隔 ' + INTERVAL / 1000 + 's（仅 00:00–02:00 窗口内检查）');
+log('daemon 启动 pid=' + process.pid + '，间隔 ' + INTERVAL / 1000 + 's（仅 ' + (SCHED.startTime || '00:05') + ' 起 ' + DURATION_MIN / 60 + ' 小时窗口内检查）');
 beat();
 tick(true); // 启动时无条件检查一次
 setInterval(() => tick(false), INTERVAL);

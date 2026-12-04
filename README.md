@@ -47,7 +47,11 @@ copy config.example.json config.json
 {
   "portalUrl": "http://2.2.2.2/ac_portal/<模板ID>/pc.html?template=<模板ID>&tabs=dingtalk&vlanid=0",
   "browserChannel": "chrome",
-  "checkIntervalMinutes": 2,
+  "schedule": {
+    "startTime": "00:05",
+    "intervalMinutes": 10,
+    "durationHours": 2
+  },
   "dingtalk": {
     "account": "手机号",
     "password": "钉钉密码"
@@ -62,6 +66,8 @@ copy config.example.json config.json
 `checkIntervalMinutes` 为检查间隔（分钟），`browserChannel` 可填 `chrome` 或 `msedge`。
 
 > `dingtalk` 字段用于登录态失效时的**自动重新登录**（账号密码方式，无需人工扫码）。密码以明文保存在本地 `config.json`——该文件已被 `.gitignore` 排除，请勿提交或分享给他人。
+
+> `schedule` 控制夜间自动检查：`startTime`（HH:MM，默认 **00:05**）、`intervalMinutes`（重试间隔，默认 10）、`durationHours`（持续时长，默认 2）。默认 00:05 而非 00:01，是为了避开 0 点整的批量下线风暴，降低触发钉钉风控的概率。修改后需以管理员重新运行 `install-admin-task.ps1`（方式一）或重启 daemon（方式二）才生效。
 
 ## 初始化与验证
 
@@ -104,7 +110,7 @@ node portal-login.js --force
 powershell -ExecutionPolicy Bypass -File .\install-admin-task.ps1
 ```
 
-会创建 `PortalAutoLogin` 任务：**登录时检查一次 + 每晚 00:01 起每 10 分钟检查一次（持续 2 小时）**。因为强制下线通常只发生在每晚 0 点，白天零运行、零打扰；如需全天轮询，可自行把触发器间隔改小。
+会创建 `PortalAutoLogin` 任务：**登录时检查一次 + 每晚 00:05 起每 10 分钟检查一次（持续 2 小时，由 config.json 的 `schedule` 控制）**。00:05 而非 00:01 是为了避开 0 点整的批量下线风暴，降低钉钉风控误判概率；白天零运行、零打扰。
 
 ### 方式二：守护进程（不需要管理员）
 
@@ -118,7 +124,7 @@ cscript start-daemon.vbs
 %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\
 ```
 
-- `daemon.js`：常驻进程；**启动时检查一次**，之后仅在**每晚 00:00–02:00** 窗口内检查（与方式一节奏一致），其余时间零活动
+- `daemon.js`：常驻进程；**启动时检查一次**，之后仅在 `schedule` 配置的夜间窗口内按间隔检查（默认 00:05 起 2 小时），其余时间零活动
 - `watchdog.vbs`：看门狗，daemon 挂掉后自动拉起
 
 ## 文件说明

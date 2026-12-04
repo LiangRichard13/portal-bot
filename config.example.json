@@ -2,6 +2,11 @@
   "portalUrl": "http://2.2.2.2/ac_portal/REPLACE_WITH_TEMPLATE_ID/pc.html?template=REPLACE_WITH_TEMPLATE_ID&tabs=dingtalk&vlanid=0&url=http://www.msftconnecttest.com%2fredirect",
   "browserChannel": "chrome",
   "checkIntervalMinutes": 2,
+  "schedule": {
+    "startTime": "00:05",
+    "intervalMinutes": 10,
+    "durationHours": 2
+  },
   "dingtalk": {
     "account": "手机号",
     "password": "钉钉密码"
