@@ -174,7 +174,10 @@ rules:
   - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
   - DOMAIN-SUFFIX,dingtalk.com,DIRECT
+  - DOMAIN-SUFFIX,oauthservice.net,DIRECT
 ```
+
+> 最后一条 `oauthservice.net` 很关键：它是深信服认证的**回调域名**。如果它被代理转发，钉钉授权会成功但授权码永远送不回 AC——表现为“点击了立即登录、没报错、但一直不联网”（`unconfirmed`）。2026-12-04 的夜间失败复盘即为此原因。
 
 - `node portal-login.js` 每次运行前都会直连探测 Portal 可达性，被代理劫持时会在 `PORTAL_BOT_FAIL.txt` 归因；`node diagnose.js` 的报告里也有「代理 / TUN 环境检测」段落。
 
