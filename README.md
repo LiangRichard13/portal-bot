@@ -50,7 +50,7 @@ copy config.example.json config.json
   "schedule": {
     "startTime": "07:00",
     "intervalMinutes": 15,
-    "durationHours": 3
+    "durationHours": 1.5
   },
   "dingtalk": {
     "account": "手机号",
@@ -67,7 +67,7 @@ copy config.example.json config.json
 
 > `dingtalk` 字段用于登录态失效时的**自动重新登录**（账号密码方式，无需人工扫码）。密码以明文保存在本地 `config.json`——该文件已被 `.gitignore` 排除，请勿提交或分享给他人。
 
-> `schedule` 控制夜间自动检查：`startTime`（HH:MM，默认 **07:00**）、`intervalMinutes`（重试间隔，默认 15）、`durationHours`（持续时长，默认 3）。**为什么默认早上 7 点而非零点后立即重试**：0 点整是全网批量下线风暴，且凌晨时段钉钉服务端对"异常重连"的风控最严——实测凌晨多次快速登录会被拒绝并回退扫码页，成功率极低；早上 7 点后接近正常作息，成功率显著提高。权衡：凌晨至 7 点之间网络不会自动恢复（如需整夜恢复，可把 `startTime` 改回 `00:05` 并把 `durationHours` 设为 8）。修改后需以管理员重新运行 `install-admin-task.ps1`（方式一）或重启 daemon（方式二）才生效。
+> `schedule` 控制夜间自动检查：`startTime`（HH:MM，默认 **07:00**）、`intervalMinutes`（重试间隔，默认 15）、`durationHours`（持续时长，默认 **1.5**，即到 08:30）。**为什么默认早上 7 点而非零点后立即重试**：0 点整是全网批量下线风暴，且凌晨时段钉钉服务端对"异常重连"的风控最严——实测凌晨多次快速登录会被拒绝并回退扫码页，成功率极低；早上 7 点后接近正常作息，成功率显著提高。权衡：凌晨至 7 点之间网络不会自动恢复（如需整夜恢复，可把 `startTime` 改回 `00:05` 并把 `durationHours` 设为 8）。修改后需以管理员重新运行 `install-admin-task.ps1`（方式一）或重启 daemon（方式二）才生效。
 
 ## 初始化与验证
 
@@ -110,7 +110,7 @@ node portal-login.js --force
 powershell -ExecutionPolicy Bypass -File .\install-admin-task.ps1
 ```
 
-会创建 `PortalAutoLogin` 任务：**登录时检查一次 + 每天早上 07:00 起每 15 分钟检查一次（持续 3 小时，由 config.json 的 `schedule` 控制）**。默认早上 7 点而非凌晨，是为了避开凌晨时段钉钉对异常重连的严格风控（实测凌晨快速登录成功率极低）；白天其余时间零运行。
+会创建 `PortalAutoLogin` 任务：**登录时检查一次 + 每天早上 07:00 起每 15 分钟检查一次（持续 1.5 小时到 08:30，由 config.json 的 `schedule` 控制）**。默认早上 7 点而非凌晨，是为了避开凌晨时段钉钉对异常重连的严格风控（实测凌晨快速登录成功率极低）；其余时间零运行。
 
 ### 方式二：守护进程（不需要管理员）
 
@@ -124,7 +124,7 @@ cscript start-daemon.vbs
 %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\
 ```
 
-- `daemon.js`：常驻进程；**启动时检查一次**，之后仅在 `schedule` 配置的窗口内按间隔检查（默认 07:00 起 3 小时），其余时间零活动
+- `daemon.js`：常驻进程；**启动时检查一次**，之后仅在 `schedule` 配置的窗口内按间隔检查（默认 07:00 起 1.5 小时），其余时间零活动
 - `watchdog.vbs`：看门狗，daemon 挂掉后自动拉起
 
 ## 文件说明

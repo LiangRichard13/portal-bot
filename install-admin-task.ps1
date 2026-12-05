@@ -15,7 +15,7 @@ $schedule = $null
 try { $schedule = (Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json).schedule } catch {}
 $startTime = if ($schedule -and $schedule.startTime) { [string]$schedule.startTime } else { '07:00' }
 $intervalMin = if ($schedule -and $schedule.intervalMinutes) { [int]$schedule.intervalMinutes } else { 15 }
-$durationH = if ($schedule -and $schedule.durationHours) { [int]$schedule.durationHours } else { 3 }
+$durationH = if ($schedule -and $schedule.durationHours) { [double]$schedule.durationHours } else { 1.5 }
 
 try {
     $ErrorActionPreference = 'Stop'
@@ -28,7 +28,7 @@ try {
     $triggerNightly = New-ScheduledTaskTrigger -Daily -At $startTime
     $repTemplate = New-ScheduledTaskTrigger -Once -At $startTime `
         -RepetitionInterval (New-TimeSpan -Minutes $intervalMin) `
-        -RepetitionDuration (New-TimeSpan -Hours $durationH)
+        -RepetitionDuration ([TimeSpan]::FromMinutes([int]($durationH * 60)))
     $triggerNightly.Repetition = $repTemplate.Repetition
 
     $settings = New-ScheduledTaskSettingsSet `
