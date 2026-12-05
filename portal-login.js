@@ -372,14 +372,18 @@ async function openDingTalkPage(ctx, page) {
             done(0, { result: 'ok', authPath, reason: '认证成功' });
           }
 
-          // —— 未确认：截图留证 + 滑块/短信/错误提示检测（精确归因）——
+          // —— 未确认：截图留证 + 真实可见的验证检测（避免隐藏模块文本误报）——
           const env = await t.evaluate(() => {
             const txt = (document.body.innerText || '').slice(0, 3000);
+            const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+            const smsInput = [...document.querySelectorAll('input')].some((el) =>
+              vis(el) && /验证码|verification/i.test((el.placeholder || '') + (el.name || '')));
             return {
-              slider: /拖动滑块|滑块验证|安全验证/.test(txt) || !!document.querySelector('iframe[src*="captcha"], [class*="slider_verify"], [id*="nc_"]'),
-              sms: /验证码|短信|校验码/.test(txt),
+              slider: /拖动滑块|滑块验证/.test(txt) || !!document.querySelector('iframe[src*="captcha"], [class*="slider_verify"], [id*="nc_"]'),
+              sms: smsInput || /请输入验证码|输入短信验证码|获取验证码/.test(txt),
+              qrPage: /使用钉钉扫码/.test(txt) && !/点击头像授权登录/.test(txt),
               errText: ((document.querySelector('[class*="error"], [class*="toast"], [class*="msg"], [class*="tip"], [class*="alert"]') || {}).innerText || '').trim().slice(0, 100),
-              bodySnippet: txt.slice(0, 200),
+              bodySnippet: txt.slice(0, 150),
             };
           }).catch(() => ({}));
           await t.screenshot({ path: path.join(__dirname, 'unconfirmed-' + Date.now() + '.png') }).catch(() => {});
@@ -391,11 +395,34 @@ async function openDingTalkPage(ctx, page) {
             done(4, { result: 'captcha', authPath, reason: '点击立即登录后触发滑块验证' });
           }
           if (env.sms) {
-            markFail('钉钉短信/验证码验证', '点击立即登录后要求验证码',
+            markFail('钉钉短信/验证码验证', '点击立即登录后要求短信验证码',
               '人工在浏览器完成一次登录验证即可恢复');
-            done(4, { result: 'captcha', authPath, reason: '点击立即登录后要求短信/验证码验证' });
+            done(4, { result: 'captcha', authPath, reason: '点击立即登录后要求短信验证码' });
           }
-          done(3, { result: 'unconfirmed', authPath, reason: env.errText || env.bodySnippet || '点击立即登录后未确认联网（截图 unconfirmed-*.png 可分析页面）' });
+          if (env.qrPage) log('快速授权被拒：页面已回退到扫码登录页（账号在线状态失效）');
+
+          // 快速授权未生效 → 同轮内尝试账密兜底（0 点深夜快速登录大概率失败时的主要后备）
+          if (attempt === 0 && ACCT) {
+            log('快速授权未生效，尝试账号密码登录兜底...');
+            const r = await accountPasswordLogin(t, ACCT);
+            if (r.captcha) {
+              log('账密兜底被风控拦截: ' + r.reason);
+              await t.screenshot({ path: path.join(__dirname, 'captcha.png') }).catch(() => {});
+              markFail('钉钉风控滑块', r.reason, '人工在浏览器完成一次登录（含滑块）即可恢复');
+              done(4, { result: 'captcha', authPath: 'account', reason: r.reason });
+            }
+            if (!r.ok) {
+              log('账密兜底失败: ' + r.reason);
+              await t.screenshot({ path: path.join(__dirname, 'acct-login-fail.png') }).catch(() => {});
+              markFail('账号密码登录失败', r.reason, '检查 config.json 的 dingtalk.account/password；或人工登录一次后等待自动恢复');
+              done(2, { result: 'account_fail', authPath: 'account', reason: r.reason });
+            }
+            log('账密已提交，等待授权结果（下一轮检测）...');
+            await t.waitForTimeout(5000);
+            continue; // 进入第二轮，检测账密登录后的授权结果
+          }
+
+          done(3, { result: 'unconfirmed', authPath, reason: env.qrPage ? '快速授权被拒（回退扫码页）' : (env.errText || '点击后未确认联网') });
         }
         // 没出现确认按钮 → 继续往下（可能需要重新登录）
       }
