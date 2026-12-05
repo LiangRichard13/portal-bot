@@ -13,9 +13,9 @@ $script = Join-Path $base 'portal-login.js'
 $cfgPath = Join-Path $base 'config.json'
 $schedule = $null
 try { $schedule = (Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json).schedule } catch {}
-$startTime = if ($schedule -and $schedule.startTime) { [string]$schedule.startTime } else { '00:05' }
+$startTime = if ($schedule -and $schedule.startTime) { [string]$schedule.startTime } else { '07:00' }
 $intervalMin = if ($schedule -and $schedule.intervalMinutes) { [int]$schedule.intervalMinutes } else { 15 }
-$durationH = if ($schedule -and $schedule.durationHours) { [int]$schedule.durationHours } else { 8 }
+$durationH = if ($schedule -and $schedule.durationHours) { [int]$schedule.durationHours } else { 3 }
 
 try {
     $ErrorActionPreference = 'Stop'
