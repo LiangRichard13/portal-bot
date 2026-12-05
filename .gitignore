@@ -31,3 +31,8 @@ Thumbs.db
 # 测试备份（含登录态，勿提交）
 profile.bak*
 login-state.json.bak*
+
+# 失败调试截图（含页面隐私）
+unconfirmed-*.png
+captcha.png
+acct-login-fail.png
