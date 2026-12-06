@@ -65,12 +65,23 @@ const FIELD = {
 };
 const BTN = 'div,button,[role="button"]';
 
-// 判断页面上是否存在滑块/验证码
+// 判断页面上是否存在真正可见的滑块/验证码元素。
+// 不能用 document.body.innerText：钉钉把多套页面模板（含“安全验证”文案）都放在 DOM 里，
+// 隐藏模板也会被 innerText 命中，导致账密路径被误判为风控而直接放弃。
 async function captchaPresent(t) {
   return t.evaluate(() => {
-    const txt = (document.body.innerText || '').slice(0, 3000);
-    if (/拖动滑块|滑块验证|安全验证/.test(txt)) return true;
-    return !!document.querySelector('iframe[src*="captcha"], iframe[src*="punish"], [class*="slider_verify"], [id*="nc_"]');
+    const strictlyVisible = (el) => {
+      const r = el.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0)) return false;
+      const s = getComputedStyle(el);
+      if (s.visibility === 'hidden' || s.display === 'none' || s.opacity === '0') return false;
+      const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+      if (cx < 0 || cy < 0 || cx >= innerWidth || cy >= innerHeight) return false;
+      const top = document.elementFromPoint(cx, cy);
+      return !!top && (top === el || el.contains(top) || top.contains(el));
+    };
+    return [...document.querySelectorAll('iframe[src*="captcha"], iframe[src*="punish"], [class*="slider_verify"], [id*="nc_"]')]
+      .some(strictlyVisible);
   }).catch(() => false);
 }
 
@@ -154,14 +165,43 @@ async function accountPasswordLogin(t, acct) {
     await t.mouse.click(login.x, login.y);
     log('已点击「登录」');
   }
-  await t.waitForTimeout(6000);
 
-  // 8. 登录后滑块检测
-  if (await captchaPresent(t)) {
-    return { ok: false, reason: '登录后触发安全验证，需要人工处理', captcha: true };
+  // 8. 校验登录结果：URL 跳转 / 回到授权确认 / 可见错误提示。
+  //    固定 sleep 6 秒不可靠——密码错误、页面仍在校验都会被误判为成功，
+  //    导致外层提前关页，把可能的回调链掐断。
+  let outcome = 'pending';
+  for (let i = 0; i < 15; i++) { // 最多 30 秒
+    await t.waitForTimeout(2000);
+    if (await captchaPresent(t)) {
+      return { ok: false, reason: '登录后触发安全验证，需要人工处理', captcha: true };
+    }
+    if (!/login\.dingtalk\.com/i.test(t.url())) { outcome = 'navigated'; break; }
+    if (await hit(t, '.module-confirm-button', { text: '立即登录', minW: 100, maxW: 600 })) {
+      outcome = 'confirm';
+      break;
+    }
+    const err = await t.evaluate(() => {
+      const strictlyVisible = (el) => {
+        const r = el.getBoundingClientRect();
+        if (!(r.width > 0 && r.height > 0)) return false;
+        const s = getComputedStyle(el);
+        if (s.visibility === 'hidden' || s.display === 'none' || s.opacity === '0') return false;
+        const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+        const top = document.elementFromPoint(cx, cy);
+        return !!top && (top === el || el.contains(top) || top.contains(el));
+      };
+      const el = [...document.querySelectorAll('[class*="error"], [class*="toast"], [class*="msg"], [class*="tip"]')]
+        .find((e) => strictlyVisible(e) && (e.innerText || '').trim());
+      return el ? (el.innerText || '').trim().slice(0, 80) : '';
+    }).catch(() => '');
+    if (err) return { ok: false, reason: '登录失败: ' + err };
+    if (i === 4) log('登录结果校验中（页面尚未变化）');
   }
-
-  return { ok: true };
+  if (outcome === 'pending') {
+    return { ok: false, reason: '提交登录后页面无变化（可能密码错误或网络延迟）' };
+  }
+  log('登录结果: ' + outcome);
+  return { ok: true, outcome };
 }
 
 module.exports = { accountPasswordLogin };

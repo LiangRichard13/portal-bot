@@ -61,6 +61,12 @@ function cleanupDebugShots() {
   for (const n of DEBUG_SHOTS) {
     try { const p = path.join(__dirname, n); if (fs.existsSync(p)) fs.unlinkSync(p); } catch {}
   }
+  // unconfirmed-*.png 可能含头像/手机号/二维码，认证成功后同样要清理
+  try {
+    for (const f of fs.readdirSync(__dirname)) {
+      if (/^unconfirmed-.*\.png$/.test(f)) fs.unlinkSync(path.join(__dirname, f));
+    }
+  } catch {}
 }
 
 // —— 结构化事件记录：供 diagnose.js 汇总 ——
@@ -219,6 +225,11 @@ async function clickAvatar(t) {
         const b = cand.getBoundingClientRect();
         const cx = b.x + b.width / 2, cy = b.y + b.height / 2;
         if (cx < 0 || cy < 0 || cx >= innerWidth || cy >= innerHeight) continue;
+        // 头像可能被同页面的透明层覆盖；只要点击点在同一个可见页面内就算命
+        const top = document.elementFromPoint(cx, cy);
+        const clickable = top && (cand === top || cand.contains(top) || top.contains(cand) ||
+          (top.closest && top.closest('.app-qr-login-page') === p));
+        if (!clickable) continue;
         return { x: cx, y: cy };
       }
       return null;
@@ -282,6 +293,19 @@ async function openDingTalkPage(ctx, page) {
 // —— 主流程 ——
 
 (async () => {
+  // 总超时看门狗：page.evaluate 在 Playwright 中没有超时，页面/浏览器卡死会一直挂住，
+  // 而 portal-login.lock 会让之后每一轮都误以为"另一个实例在运行"而跳过。
+  const WATCHDOG_MS = 12 * 60 * 1000;
+  const watchdog = setTimeout(() => {
+    log('执行超过 ' + WATCHDOG_MS / 60000 + ' 分钟，强制退出');
+    try {
+      markFail('执行超时', '单次运行超过 ' + WATCHDOG_MS / 60000 + ' 分钟，疑似页面或浏览器卡死',
+        '查看 portal-login.log 最后一行定位卡住的步骤；稍后自动重试');
+    } catch {}
+    done(9, { result: 'timeout', reason: '单次运行超时' });
+  }, WATCHDOG_MS);
+  if (watchdog.unref) watchdog.unref();
+
   if (!FORCE && (await isOnline())) {
     log('已联网，无需登录');
     clearFailMark();
@@ -315,15 +339,23 @@ async function openDingTalkPage(ctx, page) {
     await page.goto(PORTAL, { waitUntil: 'domcontentloaded', timeout: 25000 });
     await page.waitForTimeout(2000);
 
-    if (!FORCE && /homepage|success/i.test(page.url())) {
+    if (!FORCE && /homepage|success\.html/i.test(page.url())) {
       log('页面显示已登录: ' + page.url());
-      await ctx.close();
+      await ctx.close().catch(() => {});
       done(0, { result: 'page_logged_in', reason: 'portal 页面显示已登录' });
     }
 
     const opened = await openDingTalkPage(ctx, page);
     let t = opened.t;
     log('钉钉页: ' + opened.url);
+    // 3 次点击后仍可能返回 Portal 页 / chrome-error:// / about:blank，
+    // 之后在上面找「账号登录」必然失败，会误归因为账密问题。
+    if (!/login\.dingtalk\.com/i.test(opened.url)) {
+      log('未打开钉钉授权页（Portal 加载异常或 get_auth_url 无响应），本轮放弃');
+      markFail('Portal 授权入口异常', '点击钉钉图标 3 次仍未打开授权页：' + String(opened.url).slice(0, 100),
+        '检查 Portal 是否可达；若反复出现，手动打开任意网页确认 Portal 形态，或稍后重试');
+      done(5, { result: 'portal_fail', reason: '未打开钉钉授权页' });
+    }
 
     // 最多两轮：第一轮尝试现有登录态；若不可用且配置了账密，账密登录后再试一轮
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -341,6 +373,12 @@ async function openDingTalkPage(ctx, page) {
         const reopened = await openDingTalkPage(ctx, pg);
         t = reopened.t;
         log('钉钉页(新): ' + reopened.url);
+        if (!/login\.dingtalk\.com/i.test(reopened.url)) {
+          log('第二轮仍未打开钉钉授权页，本轮放弃');
+          markFail('Portal 授权入口异常', '账密登录后重新打开 Portal 仍未出现授权页：' + String(reopened.url).slice(0, 100),
+            '检查 Portal 是否可达；稍后自动重试');
+          done(5, { result: 'portal_fail', reason: '账密登录后未打开钉钉授权页' });
+        }
       }
 
       // 测试钩子：PORTAL_TEST_ACCOUNT=1 时跳过 SSO/登录态，强制验证账密路径
@@ -432,8 +470,11 @@ async function openDingTalkPage(ctx, page) {
               strictlyVisible(el) && /验证码|verification/i.test((el.placeholder || '') + (el.name || '')));
             const errEl = [...document.querySelectorAll('[class*="error"], [class*="toast"], [class*="msg"], [class*="tip"], [class*="alert"]')]
               .find((el) => strictlyVisible(el) && (el.innerText || '').trim());
+            // 滑块/验证码：只认真正可见的元素 + 可见页文本。隐藏模板同样有尺寸/文本，不能直接用 body.innerText 或裸选择器。
+            const sliderEl = [...document.querySelectorAll('iframe[src*="captcha"], iframe[src*="punish"], [class*="slider_verify"], [id*="nc_"]')]
+              .some(strictlyVisible);
             return {
-              slider: /拖动滑块|滑块验证/.test(txt) || !!document.querySelector('iframe[src*="captcha"], iframe[src*="punish"], [class*="slider_verify"], [id*="nc_"]'),
+              slider: sliderEl || /拖动滑块|滑块验证|安全验证/.test(curTxt),
               sms: smsInput,
               qrPage: /使用钉钉扫码/.test(curTxt) && !/点击头像授权登录/.test(curTxt),
               avatarPage: /点击头像授权登录/.test(curTxt),
@@ -486,6 +527,8 @@ async function openDingTalkPage(ctx, page) {
         }
         log('账密已提交，等待授权结果（下一轮检测）...');
         await t.waitForTimeout(8000);
+        // 账密登录已刷新会话：先落盘，避免下一轮 restoreState 用旧 cookie 覆盖新会话
+        try { await ctx.storageState({ path: STATE }); log('账密登录后的新会话已保存'); } catch {}
         continue; // 进入第二轮，检测账密登录后的授权结果
       }
 
@@ -509,6 +552,7 @@ async function openDingTalkPage(ctx, page) {
         }
         log('账密登录已提交，等待授权页...');
         await t.waitForTimeout(5000);
+        try { await ctx.storageState({ path: STATE }); log('账密登录后的新会话已保存'); } catch {}
         continue; // 回到顶部，用登录好的会话走 A/B 授权
       }
 
@@ -540,4 +584,13 @@ async function openDingTalkPage(ctx, page) {
     await ctx.close().catch(() => {});
     done(1, { result: 'error', reason: brief });
   }
-})();
+})().catch((e) => {
+  // launchContext / restoreState 在 try 之外，浏览器起不来时也要留下可诊断的记录
+  const brief = String((e && e.message) || e).split('\n')[0].slice(0, 150);
+  try { log('未捕获异常: ' + brief); } catch {}
+  try {
+    markFail('脚本异常（启动阶段）', brief,
+      '常见原因：Edge 被占用/profile 残留锁/浏览器更新。查看 portal-login.log；运行 node portal-login.js --force 可复现');
+  } catch {}
+  done(1, { result: 'error', reason: brief });
+});
