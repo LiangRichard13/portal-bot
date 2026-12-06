@@ -8,20 +8,21 @@
 
 ## 工作原理
 
-深信服 AC 的钉钉登录本质是 OAuth。本工具用 Playwright 驱动一个无头浏览器（独立 `profile/`），按以下优先级自动完成认证：
+深信服 AC 的钉钉登录本质是 OAuth。本工具用 Playwright 驱动 Edge（独立 `profile-edge/`），按以下优先级自动完成认证：
 
-1. **本机 SSO（最常见）**：PC 钉钉客户端在线时，钉钉网页通过本机登录状态直接识别用户，授权页通常直接出现「立即登录」按钮——无需扫码、无需密码；
-2. **保存的登录态**：恢复 `profile/` 与 `login-state.json` 中的 cookie/localStorage；
-3. **头像授权**：授权页出现「点击头像授权登录」时，点头像 → 点「立即登录」；
-4. **账号密码重登**：以上都失效时，若配置了 `config.json` 的 `dingtalk.account/password`，自动切「账号登录」填手机号密码重新登录（授权页直接给「立即登录」或头像两种形态都支持）。
+1. **专用 profile + session 保活（主要路径）**：初始化时用**有头 Edge** 扫码登录一次；关闭前给 profile 写入"上次异常退出"标记，Edge 下次启动会保留 session 级 cookie（`account` / `deviceid` / `stayLogin` 等）。自动任务以 headless 模式启动同一 profile，钉钉授权页会直接出现「立即登录」按钮，点击即完成认证；
+2. **账号密码重登**：登录态失效时，若配置了 `config.json` 的 `dingtalk.account/password`，自动切「账号登录」用真实键盘输入手机号密码重登；
+3. **扫码兜底（人工，一次性）**：以上都失效时，运行 `node setup.js`，会弹出有头 Edge 窗口和二维码，手机扫码确认一次即可恢复。
 
-如果页面只剩二维码（登录态彻底失效且未配置账密），脚本会**直接放弃**并在桌面生成 `PORTAL_BOT_FAIL.txt`，不会卡住。
+如果页面只剩二维码且无法自动处理，脚本会**直接放弃**并在桌面生成 `PORTAL_BOT_FAIL.txt`，不会卡住。
+
+> **为什么初始化必须有头浏览器**：实测 headless 浏览器在钉钉授权页只能拿到扫码页，拿不到「立即登录」快速授权按钮；但有头 Edge 扫码确认后能直接完成授权。所以扫码这一步需要人工，之后才能无人值守运行。
 
 ## 前置条件
 
 - Windows 10 / 11
 - [Node.js 18+](https://nodejs.org/zh-cn)（官网安装包一路下一步即可；装完用 `node -v` 验证）
-- Chrome 或 Edge（Windows 一般自带 Edge，没有 Chrome 也能跑）
+- **Microsoft Edge**（Windows 10/11 自带，无需额外安装；若被卸载请装回）
 - 单位使用深信服 AC 的 Portal 认证，登录方式为钉钉
 - **钉钉账号已设置过密码**（用于自动重登；从没设置过的，在钉钉手机端「设置 → 账号与安全 → 密码」里设置一次）
 
@@ -46,11 +47,11 @@ copy config.example.json config.json
 ```json
 {
   "portalUrl": "http://2.2.2.2/ac_portal/<模板ID>/pc.html?template=<模板ID>&tabs=dingtalk&vlanid=0",
-  "browserChannel": "chrome",
+  "browserChannel": "msedge",
   "schedule": {
-    "startTime": "07:00",
+    "startTime": "00:05",
     "intervalMinutes": 15,
-    "durationHours": 1.5
+    "durationHours": 8
   },
   "dingtalk": {
     "account": "手机号",
@@ -63,15 +64,30 @@ copy config.example.json config.json
 
 也可以不写 `config.json`，改用环境变量 `PORTAL_URL`。
 
-`checkIntervalMinutes` 为检查间隔（分钟），`browserChannel` 可填 `chrome` 或 `msedge`。
+`checkIntervalMinutes` 为检查间隔（分钟），`browserChannel` 固定填 `msedge`（初始化扫码依赖有头 Edge；改成 chrome 会导致扫码初始化不可用）。
 
 > `dingtalk` 字段用于登录态失效时的**自动重新登录**（账号密码方式，无需人工扫码）。密码以明文保存在本地 `config.json`——该文件已被 `.gitignore` 排除，请勿提交或分享给他人。
 
-> `schedule` 控制夜间自动检查：`startTime`（HH:MM，默认 **07:00**）、`intervalMinutes`（重试间隔，默认 15）、`durationHours`（持续时长，默认 **1.5**，即到 08:30）。**为什么默认早上 7 点而非零点后立即重试**：0 点整是全网批量下线风暴，且凌晨时段钉钉服务端对"异常重连"的风控最严——实测凌晨多次快速登录会被拒绝并回退扫码页，成功率极低；早上 7 点后接近正常作息，成功率显著提高。权衡：凌晨至 7 点之间网络不会自动恢复（如需整夜恢复，可把 `startTime` 改回 `00:05` 并把 `durationHours` 设为 8）。修改后需以管理员重新运行 `install-admin-task.ps1`（方式一）或重启 daemon（方式二）才生效。
+> `schedule` 控制夜间自动检查：`startTime`（HH:MM，默认 **00:05**，避开 0 点整的全网批量下线瞬间）、`intervalMinutes`（重试间隔，默认 15）、`durationHours`（持续时长，默认 **8**，即到 08:05）。断网后约 10 分钟内尝试恢复，整夜每隔 15 分钟重试一次，早上还有充足的兜底机会。修改后需以管理员重新运行 `install-admin-task.ps1`（方式一）或重启 daemon（方式二）才生效。
 
 ## 初始化与验证
 
-先直接试一次（PC 钉钉客户端在线时，本机 SSO 会让它直接成功，**大概率无需扫码**）：
+首次使用（或登录态失效后）运行：
+
+```bash
+node setup.js
+```
+
+会弹出一个**有头 Edge 窗口**，里面是钉钉扫码页：
+
+- 如果提示「已有有效登录态」，说明无需扫码，脚本会自动点「立即登录」并保存；
+- 否则用手机钉钉扫码，并在手机上点「确认登录」；页面跳转即成功。
+
+成功后脚本会导出 `login-state.json`，并写入 crash 标记（保证下次 headless 启动时 session cookie 还在）。
+
+> 扫码只需一次。之后计划任务在每次认证时都会更新登录态，正常情况下不需要再扫。
+
+验证：
 
 ```bash
 node portal-login.js --force
@@ -79,16 +95,7 @@ node portal-login.js --force
 
 看到日志 `认证成功` 即已就绪。
 
-如果日志显示「需要扫码」，再运行初始化：
-
-```bash
-node setup.js
-```
-
-- 若提示已检测到登录态，直接可用；
-- 若提示需要扫码，桌面会**自动弹出**二维码图片，用手机钉钉扫它并在手机上点「确认登录」（每 45 秒自动刷新，共 6 轮，扫最新那张）。
-
-登录态保存在 `profile/` 目录，**不要提交、不要分享**（里面是钉钉登录 cookie）。
+登录态保存在 `profile-edge/` 目录，**不要提交、不要分享**（里面是钉钉登录 cookie）。
 
 ## 验证
 
@@ -110,7 +117,7 @@ node portal-login.js --force
 powershell -ExecutionPolicy Bypass -File .\install-admin-task.ps1
 ```
 
-会创建 `PortalAutoLogin` 任务：**登录时检查一次 + 每天早上 07:00 起每 15 分钟检查一次（持续 1.5 小时到 08:30，由 config.json 的 `schedule` 控制）**。默认早上 7 点而非凌晨，是为了避开凌晨时段钉钉对异常重连的严格风控（实测凌晨快速登录成功率极低）；其余时间零运行。
+会创建 `PortalAutoLogin` 任务：**登录时检查一次 + 每天晚上 00:05 起每 15 分钟检查一次（持续 8 小时到 08:05，由 config.json 的 `schedule` 控制）**。避开 0 点整的批量下线瞬间，断网后约 10 分钟内恢复，整夜持续重试；其余时间零运行。
 
 ### 方式二：守护进程（不需要管理员）
 
@@ -124,7 +131,7 @@ cscript start-daemon.vbs
 %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\
 ```
 
-- `daemon.js`：常驻进程；**启动时检查一次**，之后仅在 `schedule` 配置的窗口内按间隔检查（默认 07:00 起 1.5 小时），其余时间零活动
+- `daemon.js`：常驻进程；**启动时检查一次**，之后仅在 `schedule` 配置的窗口内按间隔检查（默认 00:05 起 8 小时），其余时间零活动
 - `watchdog.vbs`：看门狗，daemon 挂掉后自动拉起
 
 ## 文件说明
@@ -134,13 +141,13 @@ cscript start-daemon.vbs
 | `portal-login.js` | 核心登录逻辑 |
 | `dingtalk-login.js` | 钉钉账号密码登录模块（登录态失效时的自动重登） |
 | `run-hidden.vbs` | 计划任务的隐藏运行入口（勿删，方式一依赖） |
-| `setup.js` | 一次性初始化钉钉登录态 |
+| `setup.js` | 一次性初始化：打开有头 Edge，扫码登录并保活 session |
 | `daemon.js` | 常驻守护（方式二） |
 | `watchdog.vbs` | 看门狗（方式二） |
 | `install-admin-task.ps1` | 创建计划任务（方式一） |
 | `diagnose.js` | 诊断：汇总最近运行情况，排查"昨晚为什么没连上" |
 | `config.example.json` | 配置模板 |
-| `profile/` | 登录态，**切勿提交** |
+| `profile-edge/` | Edge 登录态，**切勿提交** |
 
 运行时自动生成的文件（均在 `.gitignore` 中）：`events.log`（每次运行的结构化记录）、`portal-login.log` / `daemon.log`（文本日志）、`login-state.json`（登录态）、`PORTAL_BOT_FAIL.txt`（桌面上的人工处理提醒）。
 
@@ -192,30 +199,26 @@ rules:
 **钉钉账号没有密码？**
 很多人只用手机端钉钉，账号可能从未设置过密码。在钉钉手机端「设置 → 账号与安全 → 设置密码」设置一次即可，之后 `config.json` 的 `dingtalk.account/password` 自动重登才会生效。
 
-**日志出现「需要扫码」**
-钉钉登录态过期。运行 `node setup.js`（或双击 `setup.bat`）扫一次码即可。
+**日志出现「纯扫码形态」/ 需要扫码**
+钉钉登录态失效。运行 `node setup.js`（或双击 `setup.bat`）扫码一次即可恢复。
 
-**登录态无法长期保持、经常要求重新扫码**
-钉钉除了 cookie，还会核对浏览器环境（设备指纹）。本工具每次启动的是新的浏览器实例，指纹与上次可能存在差异，因此钉钉可能仍要求重新验证。常见诱因：
+**登录态能保持多久**
+钉钉的登录 cookie 有自身有效期（实测约几天）。失效后运行一次 `node setup.js` 扫码即可。计划任务每次认证成功都会更新登录态，正常情况下不需要频繁扫码。
 
-- 开着 VPN / 代理，出口 IP 或网络环境发生变化；
-- 钉钉自身的风控策略变化。
+**为什么必须扫码，不能全自动**
+钉钉对「无头浏览器」不提供「立即登录」快速授权入口，只给扫码页；有头 Edge 扫码一次后，后续 headless 运行才能复用这个已授权会话。所以这是"一次人工 + 长期自动"的方案。
 
-处理办法：在 `config.json` 里配置 `dingtalk.account/password`，登录态失效时脚本会自动用账密重新登录；若触发钉钉滑块/安全验证，仍需人工处理一次。若仍然频繁失效，建议走单位网络的 MAC 免认证或延长认证有效期。
-
-脚本启动浏览器时已加 `--no-proxy-server` 直连，但若系统启用了 TUN / 全局代理，仍可能受影响。
+**为什么不能提交 `profile-edge/`**
+里面是钉钉登录 cookie，泄露等于账号被登录。`.gitignore` 已排除，请勿 `git add -f`。
 
 **找不到 Portal 地址**
 断网后打开任意网页，跳转后的地址就是。
 
 **启动 chrome / msedge 失败**
-确认已安装浏览器；或在 `config.json` 里把 `browserChannel` 改为 `msedge`。
+确认已安装 Microsoft Edge（Windows 10/11 自带）；`config.json` 里 `browserChannel` 必须为 `msedge`。
 
 **重启后没有自动运行**
 方式一依赖用户登录（Interactive）；方式二依赖启动文件夹。机器要能登录进桌面。
-
-**为什么不能提交 `profile/`**
-`profile/` 里是钉钉登录 cookie，泄露等于账号被登录。`.gitignore` 已排除，请勿 `git add -f`。
 
 **调试截图会包含我的头像吗？**
 失败时的调试截图（`need-scan.png` 等）包含钉钉页面内容。这些截图已被 `.gitignore` 排除、不会上传；认证成功后会**自动删除**；扫码初始化完成后也会自动清理桌面与项目目录的二维码截图。

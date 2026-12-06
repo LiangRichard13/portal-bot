@@ -14,7 +14,7 @@ const CFG = (() => {
 })();
 const PORTAL = process.env.PORTAL_URL || CFG.portalUrl ||
   'http://2.2.2.2/ac_portal/REPLACE_WITH_TEMPLATE_ID/pc.html?template=REPLACE_WITH_TEMPLATE_ID&tabs=dingtalk&vlanid=0';
-const PROFILE = path.join(__dirname, 'profile');
+const PROFILE = path.join(__dirname, 'profile-edge');
 const LOG = path.join(__dirname, 'portal-login.log');
 const EVENTS = path.join(__dirname, 'events.log');
 const STATE = path.join(__dirname, 'login-state.json');
@@ -166,38 +166,62 @@ const LOCK = path.join(__dirname, 'portal-login.lock');
 
 // —— 页面元素 helpers ——
 
+// 钉钉页把多个模板放在同一 DOM 里，隐藏元素也有尺寸——只按 rect 判断会把隐藏的
+// 「立即登录」按钮和隐藏输入框当成可见元素（实测点到的位置被“免密登录”提示文字盖住）。
+// 一律用 elementFromPoint 验证元素中心点真的能点到。
 async function confirmButtonVisible(t) {
-  return t.evaluate(() =>
-    [...document.querySelectorAll('.module-confirm-button')].some((el) => {
+  return t.evaluate(() => {
+    for (const el of document.querySelectorAll('.module-confirm-button')) {
       const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    })
-  ).catch(() => false);
+      if (!(r.width > 0 && r.height > 0)) continue;
+      const s = getComputedStyle(el);
+      if (s.visibility === 'hidden' || s.display === 'none' || s.opacity === '0') continue;
+      const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+      if (cx < 0 || cy < 0 || cx >= innerWidth || cy >= innerHeight) continue;
+      const top = document.elementFromPoint(cx, cy);
+      if (top && (top === el || el.contains(top) || top.contains(el))) return true;
+    }
+    return false;
+  }).catch(() => false);
 }
 
 async function avatarHintVisible(t) {
   return t.evaluate(() => {
-    const pages = [...document.querySelectorAll('.app-qr-login-page')];
-    return pages.some((p) => {
+    for (const p of document.querySelectorAll('.app-qr-login-page')) {
       const r = p.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && /点击头像授权登录/.test(p.innerText || '');
-    });
+      if (!(r.width > 0 && r.height > 0)) continue;
+      const s = getComputedStyle(p);
+      if (s.visibility === 'hidden' || s.display === 'none' || s.opacity === '0') continue;
+      if (!/点击头像授权登录/.test(p.innerText || '')) continue;
+      return true;
+    }
+    return false;
   }).catch(() => false);
 }
 
 async function clickAvatar(t) {
   for (let i = 0; i < 10; i++) {
     const pos = await t.evaluate(() => {
-      const els = [...document.querySelectorAll('.app-qr-login-page div, .app-qr-login-page img')];
-      const cand = els.find((el) => {
-        const b = el.getBoundingClientRect();
-        const s = getComputedStyle(el);
-        const bg = s.backgroundImage && s.backgroundImage !== 'none';
-        return b.width >= 100 && b.width <= 170 && b.height >= 100 && b.height <= 170 && (bg || el.tagName === 'IMG');
-      });
-      if (!cand) return null;
-      const b = cand.getBoundingClientRect();
-      return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      for (const p of document.querySelectorAll('.app-qr-login-page')) {
+        const pr = p.getBoundingClientRect();
+        const ps = getComputedStyle(p);
+        if (!(pr.width > 0 && pr.height > 0)) continue;
+        if (ps.visibility === 'hidden' || ps.display === 'none' || ps.opacity === '0') continue;
+        if (!/点击头像授权登录/.test(p.innerText || '')) continue;
+        const cand = [...p.querySelectorAll('div,img')].find((el) => {
+          const b = el.getBoundingClientRect();
+          const s = getComputedStyle(el);
+          const bg = s.backgroundImage && s.backgroundImage !== 'none';
+          return b.width >= 100 && b.width <= 170 && b.height >= 100 && b.height <= 170 &&
+            (bg || el.tagName === 'IMG') && s.visibility !== 'hidden' && s.opacity !== '0';
+        });
+        if (!cand) continue;
+        const b = cand.getBoundingClientRect();
+        const cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+        if (cx < 0 || cy < 0 || cx >= innerWidth || cy >= innerHeight) continue;
+        return { x: cx, y: cy };
+      }
+      return null;
     }).catch(() => null);
     if (pos) {
       await t.mouse.click(pos.x, pos.y); // 真实可信点击（isTrusted=true）
@@ -206,22 +230,26 @@ async function clickAvatar(t) {
     }
     await t.waitForTimeout(1000);
   }
-  log('元素未命中，改用坐标点击头像区域 (730,505)');
-  await t.mouse.click(730, 505).catch(() => {});
-  return true;
+  log('未找到可见的头像元素');
+  return false;
 }
 
 async function clickConfirmButton(t) {
   const pos = await t.evaluate(() => {
-    const btn = [...document.querySelectorAll('.module-confirm-button')].find((el) => {
+    for (const el of document.querySelectorAll('.module-confirm-button')) {
       const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    });
-    if (!btn) return null;
-    const r = btn.getBoundingClientRect();
-    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      if (!(r.width > 0 && r.height > 0)) continue;
+      const s = getComputedStyle(el);
+      if (s.visibility === 'hidden' || s.display === 'none' || s.opacity === '0') continue;
+      const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+      if (cx < 0 || cy < 0 || cx >= innerWidth || cy >= innerHeight) continue;
+      const top = document.elementFromPoint(cx, cy);
+      if (!top || !(top === el || el.contains(top) || top.contains(el))) continue;
+      return { x: cx, y: cy };
+    }
+    return null;
   }).catch(() => null);
-  if (!pos) { log('未找到"立即登录"按钮'); return false; }
+  if (!pos) { log('未找到可见的"立即登录"按钮'); return false; }
   await t.mouse.click(pos.x, pos.y); // 真实可信点击（isTrusted=true）
   log('已点击"立即登录"（坐标 ' + Math.round(pos.x) + ',' + Math.round(pos.y) + '）');
   return true;
@@ -294,12 +322,26 @@ async function openDingTalkPage(ctx, page) {
     }
 
     const opened = await openDingTalkPage(ctx, page);
-    const t = opened.t;
+    let t = opened.t;
     log('钉钉页: ' + opened.url);
 
     // 最多两轮：第一轮尝试现有登录态；若不可用且配置了账密，账密登录后再试一轮
     for (let attempt = 0; attempt < 2; attempt++) {
       let authPath = 'none';
+      let quickAuthSettled = false; // 快速授权是否走到"点击过确认按钮"这一步
+
+      // 第二轮：账密登录已建立新会话，旧授权页的 state 已被处理，
+      // 必须重新走一次 Portal 拿新的授权页（实测：重开后才会出现"立即登录"按钮）
+      if (attempt === 1) {
+        log('重新打开 Portal 获取新的钉钉授权页...');
+        await t.close().catch(() => {});
+        const pg = await ctx.newPage();
+        await pg.goto(PORTAL, { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {});
+        await pg.waitForTimeout(2500);
+        const reopened = await openDingTalkPage(ctx, pg);
+        t = reopened.t;
+        log('钉钉页(新): ' + reopened.url);
+      }
 
       // 测试钩子：PORTAL_TEST_ACCOUNT=1 时跳过 SSO/登录态，强制验证账密路径
       if (TEST_ACCOUNT) log('测试模式：跳过 SSO/登录态路径，直接走账密登录');
@@ -326,9 +368,9 @@ async function openDingTalkPage(ctx, page) {
       }
 
       if (confirmReady || authPath === 'avatar') {
-        // 等确认按钮出现
+        // 等确认按钮出现（头像 SSO 在钉钉侧有 10~20 秒的握手，给足 24 秒）
         let found = confirmReady;
-        for (let i = 0; i < 24 && !found; i++) {
+        for (let i = 0; i < 48 && !found; i++) {
           await t.waitForTimeout(500);
           found = await confirmButtonVisible(t);
         }
@@ -372,18 +414,32 @@ async function openDingTalkPage(ctx, page) {
             done(0, { result: 'ok', authPath, reason: '认证成功' });
           }
 
-          // —— 未确认：截图留证 + 真实可见的验证检测（避免隐藏模块文本误报）——
+          // —— 未确认：截图留证 + 真实可见的验证检测（钉钉隐藏模板文本会造成大量误报，一律用可见性判定）——
           const env = await t.evaluate(() => {
             const txt = (document.body.innerText || '').slice(0, 3000);
-            const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+            const cur = document.querySelector('.app-page-curr');
+            const curTxt = (cur ? cur.innerText : '') || '';
+            const strictlyVisible = (el) => {
+              const r = el.getBoundingClientRect();
+              if (!(r.width > 0 && r.height > 0)) return false;
+              const s = getComputedStyle(el);
+              if (s.visibility === 'hidden' || s.display === 'none' || s.opacity === '0') return false;
+              const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+              const top = document.elementFromPoint(cx, cy);
+              return !!top && (top === el || el.contains(top) || top.contains(el));
+            };
             const smsInput = [...document.querySelectorAll('input')].some((el) =>
-              vis(el) && /验证码|verification/i.test((el.placeholder || '') + (el.name || '')));
+              strictlyVisible(el) && /验证码|verification/i.test((el.placeholder || '') + (el.name || '')));
+            const errEl = [...document.querySelectorAll('[class*="error"], [class*="toast"], [class*="msg"], [class*="tip"], [class*="alert"]')]
+              .find((el) => strictlyVisible(el) && (el.innerText || '').trim());
             return {
-              slider: /拖动滑块|滑块验证/.test(txt) || !!document.querySelector('iframe[src*="captcha"], [class*="slider_verify"], [id*="nc_"]'),
-              sms: smsInput || /请输入验证码|输入短信验证码|获取验证码/.test(txt),
-              qrPage: /使用钉钉扫码/.test(txt) && !/点击头像授权登录/.test(txt),
-              errText: ((document.querySelector('[class*="error"], [class*="toast"], [class*="msg"], [class*="tip"], [class*="alert"]') || {}).innerText || '').trim().slice(0, 100),
-              bodySnippet: txt.slice(0, 150),
+              slider: /拖动滑块|滑块验证/.test(txt) || !!document.querySelector('iframe[src*="captcha"], iframe[src*="punish"], [class*="slider_verify"], [id*="nc_"]'),
+              sms: smsInput,
+              qrPage: /使用钉钉扫码/.test(curTxt) && !/点击头像授权登录/.test(curTxt),
+              avatarPage: /点击头像授权登录/.test(curTxt),
+              curText: curTxt.replace(/\n+/g, ' / ').slice(0, 120),
+              errText: errEl ? (errEl.innerText || '').trim().slice(0, 100) : '',
+              bodySnippet: txt.slice(0, 100),
             };
           }).catch(() => ({}));
           await t.screenshot({ path: path.join(__dirname, 'unconfirmed-' + Date.now() + '.png') }).catch(() => {});
@@ -399,32 +455,38 @@ async function openDingTalkPage(ctx, page) {
               '人工在浏览器完成一次登录验证即可恢复');
             done(4, { result: 'captcha', authPath, reason: '点击立即登录后要求短信验证码' });
           }
-          if (env.qrPage) log('快速授权被拒：页面已回退到扫码登录页（账号在线状态失效）');
-
-          // 快速授权未生效 → 同轮内尝试账密兜底（0 点深夜快速登录大概率失败时的主要后备）
-          if (attempt === 0 && ACCT) {
-            log('快速授权未生效，尝试账号密码登录兜底...');
-            const r = await accountPasswordLogin(t, ACCT);
-            if (r.captcha) {
-              log('账密兜底被风控拦截: ' + r.reason);
-              await t.screenshot({ path: path.join(__dirname, 'captcha.png') }).catch(() => {});
-              markFail('钉钉风控滑块', r.reason, '人工在浏览器完成一次登录（含滑块）即可恢复');
-              done(4, { result: 'captcha', authPath: 'account', reason: r.reason });
-            }
-            if (!r.ok) {
-              log('账密兜底失败: ' + r.reason);
-              await t.screenshot({ path: path.join(__dirname, 'acct-login-fail.png') }).catch(() => {});
-              markFail('账号密码登录失败', r.reason, '检查 config.json 的 dingtalk.account/password；或人工登录一次后等待自动恢复');
-              done(2, { result: 'account_fail', authPath: 'account', reason: r.reason });
-            }
-            log('账密已提交，等待授权结果（下一轮检测）...');
-            await t.waitForTimeout(5000);
-            continue; // 进入第二轮，检测账密登录后的授权结果
-          }
-
-          done(3, { result: 'unconfirmed', authPath, reason: env.qrPage ? '快速授权被拒（回退扫码页）' : (env.errText || '点击后未确认联网') });
+          if (env.avatarPage) log('当前为头像授权形态（需要点击头像完成授权）');
+          if (env.qrPage) log('页面为纯扫码形态（登录态已失效，需要账号密码或扫码）');
+          quickAuthSettled = true;
+        } else {
+          log('未出现确认按钮，进入账密兜底流程');
         }
-        // 没出现确认按钮 → 继续往下（可能需要重新登录）
+      }
+
+      // 第一轮快速授权不可用 / 点击后未确认 → 同轮内转账号密码兜底
+      if (!skipAB && attempt === 0 && ACCT) {
+        if (!quickAuthSettled && authPath === 'none') {
+          log('页面无快速授权入口（纯扫码形态），转账号密码兜底...');
+          await t.screenshot({ path: path.join(__dirname, 'unconfirmed-' + Date.now() + '.png') }).catch(() => {});
+        } else {
+          log('快速授权未生效，转账号密码兜底...');
+        }
+        const r = await accountPasswordLogin(t, ACCT);
+        if (r.captcha) {
+          log('账密兜底被风控拦截: ' + r.reason);
+          await t.screenshot({ path: path.join(__dirname, 'captcha.png') }).catch(() => {});
+          markFail('钉钉风控滑块', r.reason, '人工在浏览器完成一次登录（含滑块）即可恢复');
+          done(4, { result: 'captcha', authPath: 'account', reason: r.reason });
+        }
+        if (!r.ok) {
+          log('账密兜底失败: ' + r.reason);
+          await t.screenshot({ path: path.join(__dirname, 'acct-login-fail.png') }).catch(() => {});
+          markFail('账号密码登录失败', r.reason, '检查 config.json 的 dingtalk.account/password；或人工登录一次后等待自动恢复');
+          done(2, { result: 'account_fail', authPath: 'account', reason: r.reason });
+        }
+        log('账密已提交，等待授权结果（下一轮检测）...');
+        await t.waitForTimeout(8000);
+        continue; // 进入第二轮，检测账密登录后的授权结果
       }
 
       // 情况 C：账号密码登录（仅测试模式第一轮；正常模式在 A/B 均不可用时兜底）

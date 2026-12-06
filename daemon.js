@@ -10,17 +10,17 @@ const HEARTBEAT = path.join(__dirname, 'heartbeat.txt');
 const MAX_LOG = 5 * 1024 * 1024;
 const MAX_RUNNING = 5 * 60 * 1000;
 
-// 调度参数从 config.json 读取（与计划任务一致；缺省 00:05 起每 10 分钟，持续 2 小时）
+// 调度参数从 config.json 读取（与计划任务一致；缺省 07:00 起每 15 分钟，持续 1.5 小时）
 const CFG = (() => {
   try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')); } catch { return {}; }
 })();
 const SCHED = (CFG.schedule && CFG.schedule.startTime) ? CFG.schedule : {};
 const START_MIN = (() => {
-  const [h, m] = String(SCHED.startTime || '00:05').split(':').map(Number);
-  return (isFinite(h) ? h : 0) * 60 + (isFinite(m) ? m : 5);
+  const [h, m] = String(SCHED.startTime || '07:00').split(':').map(Number);
+  return (isFinite(h) ? h : 7) * 60 + (isFinite(m) ? m : 0);
 })();
-const DURATION_MIN = (SCHED.durationHours || 2) * 60;
-const INTERVAL = (SCHED.intervalMinutes || 10) * 60 * 1000;
+const DURATION_MIN = (SCHED.durationHours || 1.5) * 60;
+const INTERVAL = (SCHED.intervalMinutes || 15) * 60 * 1000;
 
 function log(m) {
   const line = `[${new Date().toISOString()}] ${m}`;

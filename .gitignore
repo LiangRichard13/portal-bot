@@ -3,10 +3,14 @@ node_modules/
 
 # 浏览器登录态（含钉钉 cookie，绝不提交）
 profile/
+profile-edge/
+profile-*/
+edge-test-profile/
 
 # 本地配置（含自己单位的 Portal 地址）
 config.json
 login-state.json
+login-state-probe.json
 
 # 运行时文件
 *.pid
@@ -23,6 +27,10 @@ login-qrcode*.png
 need-scan.png
 no-confirm.png
 fail.png
+probe*.png
+edge-headless-check.png
+headless-verify.png
+wait-auth-final.png
 
 # 系统文件
 .DS_Store
