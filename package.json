@@ -1,14 +1,23 @@
 {
   "name": "portal-bot",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "深信服 AC 上网认证自动登录（钉钉 OAuth，Edge headless）",
+  "main": "portal-login.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "login": "node portal-login.js",
+    "setup": "node setup.js",
+    "diagnose": "node diagnose.js",
+    "task": "powershell -ExecutionPolicy Bypass -File ./install-admin-task.ps1"
   },
-  "keywords": [],
+  "keywords": [
+    "portal",
+    "dingtalk",
+    "shenxinfu",
+    "ac",
+    "playwright"
+  ],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "type": "commonjs",
   "dependencies": {
     "playwright": "^1.65.2"

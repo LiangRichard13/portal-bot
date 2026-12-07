@@ -1,6 +1,6 @@
 # Create nightly scheduled task (run as Administrator)
 # Schedule is read from config.json: schedule.startTime / intervalMinutes / durationHours
-# Defaults: 00:05 start, every 10 min, for 2 hours (avoids the 00:00 mass-logout storm)
+# Defaults: 00:05 start, every 15 min, for 8 hours (avoids the 00:00 mass-logout storm)
 $logFile = 'C:\Users\Administrator\Desktop\projects\portal-bot\install-task-result.log'
 try { "STARTED $(Get-Date -Format o)" | Out-File $logFile -Encoding utf8 } catch {}
 $base = $PSScriptRoot
@@ -13,9 +13,9 @@ $script = Join-Path $base 'portal-login.js'
 $cfgPath = Join-Path $base 'config.json'
 $schedule = $null
 try { $schedule = (Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json).schedule } catch {}
-$startTime = if ($schedule -and $schedule.startTime) { [string]$schedule.startTime } else { '07:00' }
+$startTime = if ($schedule -and $schedule.startTime) { [string]$schedule.startTime } else { '00:05' }
 $intervalMin = if ($schedule -and $schedule.intervalMinutes) { [int]$schedule.intervalMinutes } else { 15 }
-$durationH = if ($schedule -and $schedule.durationHours) { [double]$schedule.durationHours } else { 1.5 }
+$durationH = if ($schedule -and $schedule.durationHours) { [double]$schedule.durationHours } else { 8 }
 
 try {
     $ErrorActionPreference = 'Stop'

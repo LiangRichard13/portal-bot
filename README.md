@@ -64,7 +64,7 @@ copy config.example.json config.json
 
 也可以不写 `config.json`，改用环境变量 `PORTAL_URL`。
 
-`checkIntervalMinutes` 为检查间隔（分钟），`browserChannel` 固定填 `msedge`（初始化扫码依赖有头 Edge；改成 chrome 会导致扫码初始化不可用）。
+`browserChannel` 固定填 `msedge`（初始化扫码依赖有头 Edge；改成 chrome 会导致扫码初始化不可用）。
 
 > `dingtalk` 字段用于登录态失效时的**自动重新登录**（账号密码方式，无需人工扫码）。密码以明文保存在本地 `config.json`——该文件已被 `.gitignore` 排除，请勿提交或分享给他人。
 
@@ -96,14 +96,6 @@ node portal-login.js --force
 看到日志 `认证成功` 即已就绪。
 
 登录态保存在 `profile-edge/` 目录，**不要提交、不要分享**（里面是钉钉登录 cookie）。
-
-## 验证
-
-```bash
-node portal-login.js --force
-```
-
-看到日志 `认证成功` 即正常。
 
 ## 部署为自动任务
 
@@ -214,7 +206,7 @@ rules:
 **找不到 Portal 地址**
 断网后打开任意网页，跳转后的地址就是。
 
-**启动 chrome / msedge 失败**
+**启动 msedge 失败**
 确认已安装 Microsoft Edge（Windows 10/11 自带）；`config.json` 里 `browserChannel` 必须为 `msedge`。
 
 **重启后没有自动运行**
