@@ -35,6 +35,8 @@ const RESULT_HINT = {
   confirm_missing: '授权页确认按钮未出现——查看 no-confirm.png 截图分析页面形态',
   unconfirmed: '点击登录后未确认联网——可能是 AC 侧问题，打开 portal 页面看状态',
   auth_incomplete: '账密登录后授权未完成——查看 need-scan.png 截图分析',
+  portal_fail: '未能打开钉钉授权页（Portal 加载异常或 get_auth_url 无响应）——检查 Portal 可达性，稍后会自动重试',
+  timeout: '单次运行超时（页面/浏览器卡死）——查看日志尾部定位卡住的步骤',
   error: '脚本运行异常——结合日志尾部定位',
   portal_unreachable: 'Portal 不可达——代理 TUN/全局模式劫持，或网络异常',
 };
