@@ -4,7 +4,6 @@
 //   node portal-login.js --force  # 不论是否联网，强制走一遍登录（调试用）
 // 每次运行结果都会追加到 events.log（JSONL），供 node diagnose.js 汇总排查。
 const { chromium } = require('playwright-core');
-const { accountPasswordLogin } = require('./dingtalk-login');
 const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -19,10 +18,7 @@ const LOG = path.join(__dirname, 'portal-login.log');
 const EVENTS = path.join(__dirname, 'events.log');
 const STATE = path.join(__dirname, 'login-state.json');
 const FORCE = process.argv.includes('--force');
-// 测试钩子：PORTAL_TEST_ACCOUNT=1 时跳过 SSO/登录态，强制验证账密登录路径
-const TEST_ACCOUNT = process.env.PORTAL_TEST_ACCOUNT === '1';
 const FAIL_MARK = path.join(process.env.USERPROFILE || '.', 'Desktop', 'PORTAL_BOT_FAIL.txt');
-const ACCT = (CFG.dingtalk && CFG.dingtalk.account && CFG.dingtalk.password) ? CFG.dingtalk : null;
 
 const DEBUG_SHOTS = ['need-scan.png', 'no-confirm.png', 'captcha.png', 'acct-login-fail.png'];
 
@@ -454,21 +450,16 @@ async function openDingTalkPage(ctx, page) {
         }
       }
 
-      // 测试钩子：PORTAL_TEST_ACCOUNT=1 时跳过 SSO/登录态，强制验证账密路径
-      if (TEST_ACCOUNT) log('测试模式：跳过 SSO/登录态路径，直接走账密登录');
-
-      // 测试模式第一轮（attempt=0）：跳过 A/B（无登录态），直接走账密；第二轮正常检测授权结果
-      const skipAB = TEST_ACCOUNT && attempt === 0;
 
       // 情况 A：授权页直接给出"立即登录"按钮
-      let confirmReady = skipAB ? false : await confirmButtonVisible(t);
+      let confirmReady = await confirmButtonVisible(t);
       if (confirmReady) {
         log('页面直接提供"立即登录"按钮');
         authPath = 'direct_button';
       }
 
       // 情况 B：头像授权页 -> 点头像
-      if (!confirmReady && !skipAB) {
+      if (!confirmReady) {
         const hasAvatarHint = await avatarHintVisible(t);
         if (hasAvatarHint) {
           authPath = 'avatar';
@@ -577,10 +568,8 @@ async function openDingTalkPage(ctx, page) {
       }
 
       // 第一轮快速授权未成功（头像 / 纯扫码 / 点击后未确认）→ 有头客户端兜底。
-      // 改成"结果门"：不再用 quickAuthSettled 排除"看到按钮但点击失败"的场景；
       // 纯扫码也尝试有头（headless 只能扫码，有头可能给出头像）。
-      // 账密在失效态会被钉钉拒绝（实测"请先登录"），因此正常模式优先有头兜底，账密仅保留在测试模式。
-      if (!skipAB) {
+      {
         log('快速授权未成功（形态: ' + authPath + '），尝试有头客户端兜底...');
         let oauthUrl = t.url();
         if (!/login\.dingtalk\.com/i.test(oauthUrl)) {
@@ -623,53 +612,6 @@ async function openDingTalkPage(ctx, page) {
         markFail('登录态失效且客户端兜底失败', JSON.stringify(r).slice(0, 150),
           '确认钉钉客户端在线且已登录、电脑未锁屏；或运行 node setup.js 扫码一次');
         done(2, { result: 'avatar_client_fail', authPath, reason: JSON.stringify(r).slice(0, 150) });
-      }
-
-      // 正常模式不再走账密：实测钉钉在失效态会拒绝密码登录（页面提示「请先登录」），
-      // 有效兜底是上面的有头客户端路径。账号密码仅保留在 PORTAL_TEST_ACCOUNT=1 的测试模式。
-
-      // 情况 C：账号密码登录（仅测试模式第一轮）
-      if (skipAB && ACCT) {
-        log('现有登录态不可用，尝试账号密码登录...');
-        const r = await accountPasswordLogin(t, ACCT);
-        if (r.captcha) {
-          log('账密登录被安全验证拦截: ' + r.reason);
-          await t.screenshot({ path: path.join(__dirname, 'captcha.png') }).catch(() => {});
-          markFail('钉钉风控滑块', '账密登录触发滑块/安全验证：' + r.reason,
-            '人工在浏览器打开任意网页跳认证页，完成一次登录（含滑块）即可恢复');
-          done(4, { result: 'captcha', authPath: 'account', reason: r.reason });
-        }
-        if (!r.ok) {
-          log('账密登录失败: ' + r.reason);
-          await t.screenshot({ path: path.join(__dirname, 'acct-login-fail.png') }).catch(() => {});
-          markFail('账号密码登录失败', r.reason,
-            '检查 config.json 的 dingtalk.account/password 是否正确；修正后等待下次自动重试，或运行 node portal-login.js --force');
-          done(2, { result: 'account_fail', authPath: 'account', reason: r.reason });
-        }
-        log('账密登录已提交，等待授权页...');
-        await t.waitForTimeout(5000);
-        try { await ctx.storageState({ path: STATE }); log('账密登录后的新会话已保存'); } catch {}
-        continue; // 回到顶部，用登录好的会话走 A/B 授权
-      }
-
-      // 未配置账密，或第二轮仍失败
-      if (!ACCT) {
-        log('未配置钉钉账密（config.json 的 dingtalk 字段），按约定放弃本次。');
-        await t.screenshot({ path: path.join(__dirname, 'need-scan.png') }).catch(() => {});
-        markFail('登录态失效且未配置账密', 'config.json 中没有 dingtalk.account/password', '编辑 config.json 填入钉钉手机号和密码，之后即可全自动重登；或运行 node setup.js 扫码');
-        done(2, { result: 'need_scan', authPath: 'none', reason: '登录态失效且未配置账密' });
-      } else {
-        log('账密登录后仍未能完成授权，按约定放弃本次。');
-        const pageErr = await t.evaluate(() => {
-          const els = [...document.querySelectorAll('[class*="error"], [class*="toast"], [class*="msg"], [class*="tip"], [class*="alert"]')];
-          const texts = els.map((e) => (e.innerText || '').trim())
-            .filter((x) => x && x.length > 0 && x.length < 120 && /错误|失败|不正确|不存在|重新输入|验证码|锁定|频繁/.test(x));
-          return texts[0] || '';
-        }).catch(() => '');
-        await t.screenshot({ path: path.join(__dirname, 'need-scan.png') }).catch(() => {});
-        const reason = pageErr ? ('页面提示: ' + pageErr) : '账密已提交但授权流程未走完';
-        markFail('账密登录后授权未完成', reason, '根据页面提示处理；或查看 need-scan.png 截图分析；人工登录一次钉钉后等待自动恢复');
-        done(2, { result: 'auth_incomplete', authPath: 'account', reason });
       }
     }
   } catch (e) {
