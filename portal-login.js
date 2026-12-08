@@ -94,9 +94,13 @@ async function launchContext() {
     ignoreDefaultArgs: ['--enable-automation'],
     args: ['--no-first-run', '--no-default-browser-check', '--disable-blink-features=AutomationControlled', '--no-proxy-server', '--disable-session-crashed-bubble', '--user-agent=' + UA],
   };
-  const channels = process.env.BROWSER_CHANNEL
-    ? [process.env.BROWSER_CHANNEL]
-    : (CFG.browserChannel ? [CFG.browserChannel] : ['chrome', 'msedge']);
+  // 新版固定 msedge：profile-edge 是 Edge 的 profile，用其它浏览器读会拿不到登录态。
+  // 旧配置（browserChannel: "chrome"）直接忽略并告警，避免升级后静默失败。
+  const cfgChannel = process.env.BROWSER_CHANNEL || CFG.browserChannel;
+  if (cfgChannel && cfgChannel !== 'msedge') {
+    log('忽略 browserChannel=' + cfgChannel + '：新版固定使用 msedge + profile-edge（从旧版升级后需要重新运行 node setup.js 扫码）');
+  }
+  const channels = ['msedge'];
   let lastErr;
   for (const channel of channels) {
     try {

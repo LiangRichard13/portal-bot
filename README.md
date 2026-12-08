@@ -70,6 +70,25 @@ copy config.example.json config.json
 
 > `schedule` 控制夜间自动检查：`startTime`（HH:MM，默认 **00:05**，避开 0 点整的全网批量下线瞬间）、`intervalMinutes`（重试间隔，默认 15）、`durationHours`（持续时长，默认 **8**，即到 08:05）。断网后约 10 分钟内尝试恢复，整夜每隔 15 分钟重试一次，早上还有充足的兜底机会。修改后需以管理员重新运行 `install-admin-task.ps1`（方式一）或重启 daemon（方式二）才生效。
 
+## 从旧版升级（之前用过 Chrome 版必读）
+
+新版把浏览器从 Chrome 换成了 **Edge**，profile 目录也从 `profile/` 换成了 `profile-edge/`。旧版的登录态不能沿用：
+
+1. **必须重新扫码一次**：`profile-edge/` 是全新的，旧 `profile/` 和 `login-state.json` 里的 cookie 对新 profile 无效
+2. **`config.json` 的 `browserChannel` 改成 `msedge`**（不改也能跑——新版会忽略旧值并在日志里告警——但建议改掉）
+3. 计划任务**不需要重注册**（脚本每次启动都读 `config.json`）
+4. 升级后按顺序验证：
+
+```bash
+node setup.js                  # 扫码一次，看到"初始化完成"
+node portal-login.js --force   # 日志第一行应为"已恢复登录态：13 cookies"
+```
+
+> **`online_skip`（已联网，跳过认证）不能作为验证成功的依据**——它只说明当时网络是通的，不代表登录态可用。
+> 真正有效的验证标志是两个：`已恢复登录态：13 cookies` + `页面直接提供"立即登录"按钮`。
+
+确认新版正常工作后，旧的 `profile/` 目录可以删掉（里面是旧版 Chrome 的登录 cookie）。
+
 ## 初始化与验证
 
 首次使用（或登录态失效后）运行：
