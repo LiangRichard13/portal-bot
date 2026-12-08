@@ -91,6 +91,8 @@ function markCrashed() {
     say('');
     say('>>> 需要扫码一次：请用手机钉钉扫窗口里的二维码，并在手机上点「确认登录」 <<<');
     say('>>> 确认后页面会自动跳转，无需其他操作 <<<');
+    say('>>> 二维码约 1 分钟有效，过期后脚本会自动刷新，扫窗口里最新的即可 <<<');
+    say('>>> 若桌面弹出「扫码授权登入」窗口（钉钉客户端在线时会出现），点其中的「登录」 <<<');
     for (let i = 0; i < 100 && !ok; i++) {
       await t.waitForTimeout(4000);
       st = await pageState(t);
@@ -102,6 +104,28 @@ function markCrashed() {
         await t.waitForTimeout(8000);
         const st2 = await pageState(t);
         if (!/login\.dingtalk\.com/i.test(st2.url)) { ok = true; break; }
+      }
+      // 钉钉二维码约 60 秒过期：检测到可见的失效提示就自动刷新页面，避免用户扫到过期码后反复重试
+      if (i > 0 && i % 15 === 0) {
+        const expired = await t.evaluate(() => {
+          const strict = (el) => {
+            const r = el.getBoundingClientRect();
+            if (!(r.width > 0 && r.height > 0)) return false;
+            const s = getComputedStyle(el);
+            if (s.visibility === 'hidden' || s.display === 'none' || s.opacity === '0') return false;
+            const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+            const top = document.elementFromPoint(cx, cy);
+            return !!top && (top === el || el.contains(top) || top.contains(el));
+          };
+          return [...document.querySelectorAll('div,span,p')]
+            .some((e) => e.children.length === 0 && strict(e) &&
+              /二维码已失效|二维码已过期|点击刷新|刷新二维码/.test((e.textContent || '').trim()));
+        }).catch(() => false);
+        if (expired) {
+          say('二维码已过期，自动刷新（窗口里会显示新二维码）');
+          await t.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+          await t.waitForTimeout(4000);
+        }
       }
     }
   }
