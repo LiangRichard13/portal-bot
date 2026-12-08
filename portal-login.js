@@ -3,9 +3,9 @@
 //   node portal-login.js          # 自动：先测网络，未联网才登录
 //   node portal-login.js --force  # 不论是否联网，强制走一遍登录（调试用）
 // 每次运行结果都会追加到 events.log（JSONL），供 node diagnose.js 汇总排查。
-const { chromium } = require('playwright');
+const { chromium } = require('playwright-core');
 const { accountPasswordLogin } = require('./dingtalk-login');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -84,6 +84,42 @@ process.on('exit', () => {
     if (fs.statSync(EVENTS).size > 2 * 1024 * 1024) fs.renameSync(EVENTS, EVENTS + '.old');
   } catch {}
 });
+
+// 有头兜底：spawnSync 捕获子进程 stdout/stderr（stderr 写日志），超时杀整棵进程树后清理残留浏览器。
+function runAvatarClient(oauthUrl) {
+  const { spawnSync } = require('child_process');
+  const args = [path.join(__dirname, 'avatar-client-auth.js')];
+  if (oauthUrl) args.push(oauthUrl);
+  let r;
+  try {
+    r = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 135000 });
+  } catch (e) {
+    return { ok: false, reason: 'exec_error', detail: String(e.message || e).slice(0, 150) };
+  }
+  if (r.stderr) {
+    const tail = String(r.stderr).trim().split('\n').slice(-10).join(' | ');
+    log('[avatar] ' + tail);
+  }
+  if (r.error) {
+    killStrayBrowsers();
+    return { ok: false, reason: r.error.code === 'ETIMEDOUT' ? 'timeout' : 'exec_error', detail: String(r.error.message || r.error).slice(0, 150) };
+  }
+  const lines = String(r.stdout || '').trim().split('\n').filter(Boolean);
+  if (lines.length) {
+    try { return JSON.parse(lines[lines.length - 1]); } catch {}
+  }
+  killStrayBrowsers();
+  return { ok: false, reason: 'no_output' };
+}
+
+// 杀掉使用本项目 profile-edge 的残留浏览器（只匹配命令行，不碰用户日常浏览器）
+function killStrayBrowsers() {
+  try {
+    const ps = 'powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like \'*profile-edge*\' -and ($_.Name -eq \'msedge.exe\' -or $_.Name -eq \'chrome.exe\') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"';
+    execSync(ps, { timeout: 30000, windowsHide: true });
+    log('已清理 profile-edge 残留浏览器进程');
+  } catch {}
+}
 
 async function launchContext() {
   // 关键反检测：UA 不能带 HeadlessChrome 标识；排除 --enable-automation 让 navigator.webdriver=false
@@ -164,14 +200,39 @@ const LOCK = path.join(__dirname, 'portal-login.lock');
 (function acquireLock() {
   try {
     if (fs.existsSync(LOCK)) {
-      const pid = parseInt(fs.readFileSync(LOCK, 'utf8'), 10);
-      if (pid) { try { process.kill(pid, 0); log('另一个实例正在运行(pid=' + pid + ')，跳过'); process.exit(0); } catch {} }
+      const raw = fs.readFileSync(LOCK, 'utf8').trim();
+      const parts = raw.split(':');
+      const pid = parseInt(parts[0], 10);
+      const ts = parseInt(parts[1], 10) || 0;
+      const ageMin = ts ? (Date.now() - ts) / 60000 : 999;
+      let alive = false;
+      if (pid) {
+        try { process.kill(pid, 0); alive = true; }
+        catch (e) {
+          // Windows 上 EPERM 表示进程存在但无权探测（例如提权实例）——按存活处理，避免双开
+          if (e && (e.code === 'EPERM' || e.code === 'EACCES')) alive = true;
+        }
+      }
+      if (alive && ageMin < 20) {
+        log('另一个实例正在运行(pid=' + pid + '，' + Math.round(ageMin) + ' 分钟)，跳过');
+        done(0, { result: 'lock_skip', reason: '另一个实例正在运行(pid=' + pid + ')' });
+      }
+      if (alive && ageMin >= 20) log('锁已存在 ' + Math.round(ageMin) + ' 分钟（超过 20 分钟视为过期），继续');
+      else if (!alive) log('清理残留锁（pid ' + pid + ' 已不存在）');
     }
-    fs.writeFileSync(LOCK, String(process.pid));
+    fs.writeFileSync(LOCK, process.pid + ':' + Date.now());
     process.on('exit', () => {
-      try { if (parseInt(fs.readFileSync(LOCK, 'utf8'), 10) === process.pid) fs.unlinkSync(LOCK); } catch {}
+      try {
+        const cur = fs.readFileSync(LOCK, 'utf8').trim();
+        if (parseInt(cur.split(':')[0], 10) === process.pid) fs.unlinkSync(LOCK);
+      } catch {}
     });
-  } catch {}
+  } catch (e) {
+    // 锁 I/O 失败必须明确退出，不能在无锁状态下继续跑
+    log('实例锁异常: ' + (e && e.message));
+    markFail('实例锁异常', String((e && e.message) || e).slice(0, 120), '检查项目目录是否可写、是否有残留 portal-login.lock');
+    done(1, { result: 'error', reason: '实例锁异常' });
+  }
 })();
 
 // —— 页面元素 helpers ——
@@ -508,35 +569,39 @@ async function openDingTalkPage(ctx, page) {
         }
       }
 
-      // 第一轮快速授权不可用 / 点击后未确认 → 同轮内转账号密码兜底
-      if (!skipAB && attempt === 0 && ACCT) {
-        if (!quickAuthSettled && authPath === 'none') {
-          log('页面无快速授权入口（纯扫码形态），转账号密码兜底...');
-          await t.screenshot({ path: path.join(__dirname, 'unconfirmed-' + Date.now() + '.png') }).catch(() => {});
-        } else {
-          log('快速授权未生效，转账号密码兜底...');
+      // 第一轮快速授权未成功（头像 / 纯扫码 / 点击后未确认）→ 有头客户端兜底。
+      // 改成"结果门"：不再用 quickAuthSettled 排除"看到按钮但点击失败"的场景；
+      // 纯扫码也尝试有头（headless 只能扫码，有头可能给出头像）。
+      // 账密在失效态会被钉钉拒绝（实测"请先登录"），因此正常模式优先有头兜底，账密仅保留在测试模式。
+      if (!skipAB) {
+        log('快速授权未成功（形态: ' + authPath + '），尝试有头客户端兜底...');
+        const oauthUrl = t.url();
+        await t.close().catch(() => {});
+        await ctx.close().catch(() => {});
+        markCrashed();
+        const r = runAvatarClient(oauthUrl);
+        if (r && r.ok) {
+          // 子进程声称成功时，父进程必须复核联网（防止跳 chrome-error 被当成成功）
+          const online = await isOnline();
+          if (online) {
+            log('头像客户端兜底成功: ' + JSON.stringify(r));
+            clearFailMark();
+            cleanupDebugShots();
+            done(0, { result: 'ok', authPath: 'avatar_client', reason: '头像授权 + 客户端窗口自动点击成功' });
+          }
+          log('有头兜底返回成功但联网复核失败: ' + JSON.stringify(r));
         }
-        const r = await accountPasswordLogin(t, ACCT);
-        if (r.captcha) {
-          log('账密兜底被风控拦截: ' + r.reason);
-          await t.screenshot({ path: path.join(__dirname, 'captcha.png') }).catch(() => {});
-          markFail('钉钉风控滑块', r.reason, '人工在浏览器完成一次登录（含滑块）即可恢复');
-          done(4, { result: 'captcha', authPath: 'account', reason: r.reason });
-        }
-        if (!r.ok) {
-          log('账密兜底失败: ' + r.reason);
-          await t.screenshot({ path: path.join(__dirname, 'acct-login-fail.png') }).catch(() => {});
-          markFail('账号密码登录失败', r.reason, '检查 config.json 的 dingtalk.account/password；或人工登录一次后等待自动恢复');
-          done(2, { result: 'account_fail', authPath: 'account', reason: r.reason });
-        }
-        log('账密已提交，等待授权结果（下一轮检测）...');
-        await t.waitForTimeout(8000);
-        // 账密登录已刷新会话：先落盘，避免下一轮 restoreState 用旧 cookie 覆盖新会话
-        try { await ctx.storageState({ path: STATE }); log('账密登录后的新会话已保存'); } catch {}
-        continue; // 进入第二轮，检测账密登录后的授权结果
+        log('有头客户端兜底失败: ' + JSON.stringify(r));
+        killStrayBrowsers();
+        markFail('登录态失效且客户端兜底失败', JSON.stringify(r).slice(0, 150),
+          '确认钉钉客户端在线且已登录、电脑未锁屏；或运行 node setup.js 扫码一次');
+        done(2, { result: 'avatar_client_fail', authPath, reason: JSON.stringify(r).slice(0, 150) });
       }
 
-      // 情况 C：账号密码登录（仅测试模式第一轮；正常模式在 A/B 均不可用时兜底）
+      // 正常模式不再走账密：实测钉钉在失效态会拒绝密码登录（页面提示「请先登录」），
+      // 有效兜底是上面的有头客户端路径。账号密码仅保留在 PORTAL_TEST_ACCOUNT=1 的测试模式。
+
+      // 情况 C：账号密码登录（仅测试模式第一轮）
       if (skipAB && ACCT) {
         log('现有登录态不可用，尝试账号密码登录...');
         const r = await accountPasswordLogin(t, ACCT);

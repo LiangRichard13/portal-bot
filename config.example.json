@@ -5,9 +5,5 @@
     "startTime": "00:05",
     "intervalMinutes": 15,
     "durationHours": 8
-  },
-  "dingtalk": {
-    "account": "手机号",
-    "password": "钉钉密码"
   }
 }

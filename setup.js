@@ -9,7 +9,7 @@
 // session 级、浏览器关闭即丢。初始化结束前给 profile 打上"上次异常退出"标记，
 // 让 Edge 下次启动保留这些 cookie，headless 运行时才会有「立即登录」按钮。
 
-const { chromium } = require('playwright');
+const { chromium } = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
 
