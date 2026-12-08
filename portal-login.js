@@ -1,11 +1,11 @@
-// 深信服 AC Portal 自动认证（钉钉免扫码 + 账密兜底版）
+// 深信服 AC Portal 自动认证（钉钉免扫码 + 头像客户端兜底版）
 // 用法：
 //   node portal-login.js          # 自动：先测网络，未联网才登录
 //   node portal-login.js --force  # 不论是否联网，强制走一遍登录（调试用）
 // 每次运行结果都会追加到 events.log（JSONL），供 node diagnose.js 汇总排查。
 const { chromium } = require('playwright-core');
 const { accountPasswordLogin } = require('./dingtalk-login');
-const { execSync, execFileSync } = require('child_process');
+const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -161,6 +161,15 @@ async function isOnline() {
   } catch {
     return false;
   }
+}
+
+// 多次探测联网，给 AC 回调留出时间（有头兜底成功的最终判据）
+async function verifyOnline(tries = 6, intervalMs = 3000) {
+  for (let i = 0; i < tries; i++) {
+    if (await isOnline()) return true;
+    if (i < tries - 1) await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  return false;
 }
 
 // 让 Chrome 认为上次是异常退出，从而保留会话级 cookie（钉钉登录态）
@@ -425,7 +434,6 @@ async function openDingTalkPage(ctx, page) {
     // 最多两轮：第一轮尝试现有登录态；若不可用且配置了账密，账密登录后再试一轮
     for (let attempt = 0; attempt < 2; attempt++) {
       let authPath = 'none';
-      let quickAuthSettled = false; // 快速授权是否走到"点击过确认按钮"这一步
 
       // 第二轮：账密登录已建立新会话，旧授权页的 state 已被处理，
       // 必须重新走一次 Portal 拿新的授权页（实测：重开后才会出现"立即登录"按钮）
@@ -563,7 +571,6 @@ async function openDingTalkPage(ctx, page) {
           }
           if (env.avatarPage) log('当前为头像授权形态（需要点击头像完成授权）');
           if (env.qrPage) log('页面为纯扫码形态（登录态已失效，需要账号密码或扫码）');
-          quickAuthSettled = true;
         } else {
           log('未出现确认按钮，进入账密兜底流程');
         }
@@ -575,23 +582,43 @@ async function openDingTalkPage(ctx, page) {
       // 账密在失效态会被钉钉拒绝（实测"请先登录"），因此正常模式优先有头兜底，账密仅保留在测试模式。
       if (!skipAB) {
         log('快速授权未成功（形态: ' + authPath + '），尝试有头客户端兜底...');
-        const oauthUrl = t.url();
+        let oauthUrl = t.url();
+        if (!/login\.dingtalk\.com/i.test(oauthUrl)) {
+          // URL 可能已跳到错误页/回调页：不能拿它重试，先重新取一次授权页
+          log('当前 URL 不是钉钉授权页（' + String(oauthUrl).slice(0, 80) + '），重新获取...');
+          const pg = await ctx.newPage().catch(() => null);
+          if (pg) {
+            await pg.goto(PORTAL, { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {});
+            await pg.waitForTimeout(2500);
+            const reopened = await openDingTalkPage(ctx, pg);
+            if (/login\.dingtalk\.com/i.test(reopened.url)) {
+              oauthUrl = reopened.url;
+              t = reopened.t;
+            }
+          }
+        }
+        if (!/login\.dingtalk\.com/i.test(oauthUrl)) {
+          log('无法获取有效的钉钉授权页，跳过有头兜底');
+          await ctx.close().catch(() => {});
+          markFail('Portal 授权入口异常', '兜底前无法取得钉钉授权页',
+            '检查 Portal 可达性；若持续出现，运行 node setup.js 扫码一次');
+          done(5, { result: 'portal_fail', reason: '兜底前无法取得钉钉授权页' });
+        }
         await t.close().catch(() => {});
         await ctx.close().catch(() => {});
         markCrashed();
         const r = runAvatarClient(oauthUrl);
-        if (r && r.ok) {
-          // 子进程声称成功时，父进程必须复核联网（防止跳 chrome-error 被当成成功）
-          const online = await isOnline();
-          if (online) {
-            log('头像客户端兜底成功: ' + JSON.stringify(r));
-            clearFailMark();
-            cleanupDebugShots();
-            done(0, { result: 'ok', authPath: 'avatar_client', reason: '头像授权 + 客户端窗口自动点击成功' });
-          }
-          log('有头兜底返回成功但联网复核失败: ' + JSON.stringify(r));
+        // 最终以「实际联网」为准：子进程的 URL 判定可能被 oauthFailure 页欺骗，
+        // 也可能在成功页上漏判（例如模板 ID 在路径中间）。
+        const online = await verifyOnline();
+        if (online) {
+          log('有头兜底后已联网（子进程结论: ' + JSON.stringify(r) + '）');
+          clearFailMark();
+          cleanupDebugShots();
+          const usedDirect = r && r.authPath === 'direct_button';
+          done(0, { result: 'ok', authPath: usedDirect ? 'direct_button' : 'avatar_client', reason: '有头兜底完成认证' });
         }
-        log('有头客户端兜底失败: ' + JSON.stringify(r));
+        log('有头客户端兜底未成功（未联网）: ' + JSON.stringify(r));
         killStrayBrowsers();
         markFail('登录态失效且客户端兜底失败', JSON.stringify(r).slice(0, 150),
           '确认钉钉客户端在线且已登录、电脑未锁屏；或运行 node setup.js 扫码一次');

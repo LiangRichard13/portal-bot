@@ -8,7 +8,8 @@ const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const EXE = 'C:/Users/Administrator/AppData/Local/ms-playwright/chromium-1254/chrome-win64/chrome.exe';
+function findChromium(){const base=require('path').join(process.env.LOCALAPPDATA||'','ms-playwright');try{for(const d of require('fs').readdirSync(base)){if(!/^chromium-d+$/.test(d))continue;const exe=require('path').join(base,d,'chrome-win64','chrome.exe');if(require('fs').existsSync(exe))return exe;}}catch{}return null;}
+const EXE = findChromium();
 const PS1 = path.join(__dirname, '..', 'click-dingtalk-dialog.ps1');
 const OAUTH = 'https://login.dingtalk.com/oauth2/challenge.htm?response_type=code&client_id=ding6tfisatpbipbf41e&redirect_uri=http://oauthservice.net/ac_portal/oauth_callback.html&state=dingtalk-6af26066d20d97c51551c6c2ba714ca0&scope=openid&prompt=consent';
 
@@ -66,7 +67,7 @@ function clickDialog() {
 
 (async () => {
   const ctx = await chromium.launchPersistentContext(path.join(__dirname, '..', 'profile-exp-chrome'), {
-    executablePath: EXE,
+    ...(EXE ? { executablePath: EXE } : { channel: 'msedge' }),
     headless: false,
     viewport: { width: 1100, height: 800 },
     args: ['--no-first-run', '--no-default-browser-check', '--no-proxy-server', '--disable-session-crashed-bubble'],

@@ -52,3 +52,6 @@ exp/*.json
 
 # 实验导出的登录态
 login-state-exp.json
+
+# 配置备份（可能含明文密码）
+*.bak

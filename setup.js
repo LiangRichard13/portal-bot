@@ -21,11 +21,17 @@ const LOCK = path.join(__dirname, 'portal-login.lock');
 
 function say(m) { console.log('[' + new Date().toISOString() + '] ' + m); }
 if (fs.existsSync(LOCK)) {
-  const pid = parseInt(fs.readFileSync(LOCK, 'utf8'), 10);
+  const raw = fs.readFileSync(LOCK, 'utf8').trim();
+  const pid = parseInt(raw.split(':')[0], 10);
   if (pid) { try { process.kill(pid, 0); say('另一个登录实例正在运行(pid=' + pid + ')，请稍后再试'); process.exit(1); } catch {} }
 }
-fs.writeFileSync(LOCK, String(process.pid));
-process.on('exit', () => { try { if (parseInt(fs.readFileSync(LOCK, 'utf8'), 10) === process.pid) fs.unlinkSync(LOCK); } catch {} });
+fs.writeFileSync(LOCK, process.pid + ':' + Date.now());
+process.on('exit', () => {
+  try {
+    const cur = fs.readFileSync(LOCK, 'utf8').trim();
+    if (parseInt(cur.split(':')[0], 10) === process.pid) fs.unlinkSync(LOCK);
+  } catch {}
+});
 
 async function pageState(t) {
   return t.evaluate(() => {

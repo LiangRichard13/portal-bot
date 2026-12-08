@@ -14,12 +14,15 @@
     "dingtalk",
     "shenxinfu",
     "ac",
-    "playwright"
+    "playwright-core"
   ],
   "author": "",
   "license": "MIT",
   "type": "commonjs",
   "dependencies": {
     "playwright-core": "^1.65.2"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

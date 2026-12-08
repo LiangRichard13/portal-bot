@@ -28,11 +28,14 @@ const DEADLINE = Date.now() + 120000;
 
 // 只按 hostname/pathname 判断成功：OAuth URL 的 query 里也有 oauthservice.net（redirect_uri），
 // 直接对整串 URL 做正则会永远命中、把登录页误判成成功。
+// 另外必须先排除 oauthFailure / proxy 失败页（同属 oauthservice.net 域名）。
 function isSuccessUrl(u) {
   try {
     const url = new URL(u);
+    const full = url.pathname + url.search;
+    if (/oauthfailure|oauth_failure|proxy\.html/i.test(full)) return false;
     if (/oauthservice\.net$/i.test(url.hostname)) return true;
-    if (/\/ac_portal\/(homepage|success)/i.test(url.pathname)) return true;
+    if (/\/ac_portal\/(homepage|success)/i.test(full)) return true;
     return false;
   } catch {
     return false;
@@ -124,13 +127,28 @@ function lastToken(s) {
 
 (async () => {
   let ctx = null;
+  let finished = false;
   const finish = async (obj) => {
-    // 成功时导出新会话，避免下一轮 restoreState 用旧 cookie 覆盖刚恢复的登录态
-    try { if (obj.ok && ctx) await ctx.storageState({ path: STATE }); } catch {}
+    if (finished) return;
+    finished = true;
+    // 先输出结论（父进程能立即读到），再导出会话（5s 超时，避免卡住）
     out(obj);
+    try {
+      if (obj.ok && ctx) {
+        await Promise.race([
+          ctx.storageState({ path: STATE }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('storageState timeout')), 5000)),
+        ]);
+      }
+    } catch {}
     try { if (ctx) await ctx.close(); } catch {}
     process.exit(obj.ok ? 0 : 1);
   };
+  // 真正的硬截止：任何 await 卡住都能兜底退出
+  const hardTimer = setTimeout(() => {
+    finish({ ok: false, reason: 'timeout', detail: '内部 110s 硬截止' });
+  }, 110000);
+  if (hardTimer.unref) hardTimer.unref();
 
   try {
     // 默认用系统 Edge（Windows 自带，部署无需额外下载浏览器）。

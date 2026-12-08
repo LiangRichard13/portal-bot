@@ -24,7 +24,7 @@
 ## 前置条件
 
 - Windows 10 / 11
-- [Node.js 18+](https://nodejs.org/zh-cn)（官网安装包一路下一步即可；装完用 `node -v` 验证）
+- [Node.js 20+](https://nodejs.org/zh-cn)（官网安装包一路下一步即可；装完用 `node -v` 验证。playwright-core 1.65 要求 Node >= 20）
 - **Microsoft Edge**（Windows 10/11 自带，无需额外安装；若被卸载请装回）
 - 单位使用深信服 AC 的 Portal 认证，登录方式为钉钉
 - **钉钉 PC 客户端保持在线并已登录**（登录态失效时的自动兜底依赖它）
@@ -66,13 +66,9 @@ copy config.example.json config.json
 
 `browserChannel` 固定填 `msedge`（初始化扫码依赖有头 Edge；改成 chrome 会导致扫码初始化不可用）。
 
-> **`dingtalk` 账密字段是可选的，正常模式不需要配置**。实测钉钉在登录态失效的设备上会拒绝密码登录（`请先登录`），所以正常流程不调用账密，只走「头像 + 客户端窗口」兜底。仅当你想用 `PORTAL_TEST_ACCOUNT=1` 验证账密路径时，才需要临时加：
+> `dingtalk` 字段**仅测试模式使用**（`PORTAL_TEST_ACCOUNT=1` 验证账密路径），正常模式不读取、不需要配置。实测钉钉在登录态失效的设备上会拒绝密码登录（`请先登录`），所以正常流程走「头像 + 客户端窗口」兜底。若临时测试，密码以明文保存在 `config.json`——该文件已被 `.gitignore` 排除，请勿提交或分享给他人。
 >
-> ```json
-> "dingtalk": { "account": "手机号", "password": "钉钉密码" }
-> ```
-
-> `dingtalk` 字段用于登录态失效时的**自动重新登录**（账号密码方式，无需人工扫码）。密码以明文保存在本地 `config.json`——该文件已被 `.gitignore` 排除，请勿提交或分享给他人。
+> Windows 下临时启用的方式：`$env:PORTAL_TEST_ACCOUNT=1; node portal-login.js --force`（必须加 `--force`，否则已联网时会直接跳过）。
 
 > `schedule` 控制夜间自动检查：`startTime`（HH:MM，默认 **00:05**，避开 0 点整的全网批量下线瞬间）、`intervalMinutes`（重试间隔，默认 15）、`durationHours`（持续时长，默认 **8**，即到 08:05）。断网后约 10 分钟内尝试恢复，整夜每隔 15 分钟重试一次，早上还有充足的兜底机会。修改后需以管理员重新运行 `install-admin-task.ps1`（方式一）或重启 daemon（方式二）才生效。
 
@@ -82,16 +78,16 @@ copy config.example.json config.json
 
 1. **必须重新扫码一次**：`profile-edge/` 是全新的，旧 `profile/` 和 `login-state.json` 里的 cookie 对新 profile 无效
 2. **`config.json` 的 `browserChannel` 改成 `msedge`**（不改也能跑——新版会忽略旧值并在日志里告警——但建议改掉）
-3. 计划任务**不需要重注册**（脚本每次启动都读 `config.json`）
+3. 计划任务**不需要重注册**（脚本每次启动都读 `config.json`）；但想启用新增的 `WakeToRun`（睡眠时唤醒），需要以管理员重新运行一次 `install-admin-task.ps1`。WakeToRun 依赖电源计划允许唤醒计时器，且**不会解锁屏幕**。
 4. 升级后按顺序验证：
 
 ```bash
 node setup.js                  # 扫码一次，看到"初始化完成"
-node portal-login.js --force   # 日志第一行应为"已恢复登录态：13 cookies"
+node portal-login.js --force   # 日志第一行应为"已恢复登录态：N cookies"（N 通常 10-13）
 ```
 
 > **`online_skip`（已联网，跳过认证）不能作为验证成功的依据**——它只说明当时网络是通的，不代表登录态可用。
-> 真正有效的验证标志是两个：`已恢复登录态：13 cookies` + `页面直接提供"立即登录"按钮`。
+> 真正有效的验证标志是两个：`已恢复登录态：N cookies`（N>0）+ `页面直接提供"立即登录"按钮`。
 
 确认新版正常工作后，旧的 `profile/` 目录可以删掉（里面是旧版 Chrome 的登录 cookie）。
 
@@ -161,11 +157,14 @@ cscript start-daemon.vbs
 | `dingtalk-login.js` | 钉钉账号密码登录模块（实验性，不作为主兜底） |
 | `run-hidden.vbs` | 计划任务的隐藏运行入口（勿删，方式一依赖） |
 | `setup.js` | 一次性初始化：打开有头 Edge，扫码登录并保活 session |
+| `setup.bat` | 双击运行 `setup.js` 的批处理包装 |
 | `daemon.js` | 常驻守护（方式二） |
+| `start-daemon.vbs` | 方式二：隐藏启动 daemon |
 | `watchdog.vbs` | 看门狗（方式二） |
 | `install-admin-task.ps1` | 创建计划任务（方式一） |
 | `diagnose.js` | 诊断：汇总最近运行情况，排查"昨晚为什么没连上" |
 | `config.example.json` | 配置模板 |
+| `exp/` | 开发用验证脚本（复现实验用，正常运行不需要） |
 | `profile-edge/` | Edge 登录态，**切勿提交** |
 
 运行时自动生成的文件（均在 `.gitignore` 中）：`events.log`（每次运行的结构化记录）、`portal-login.log` / `daemon.log`（文本日志）、`login-state.json`（登录态）、`PORTAL_BOT_FAIL.txt`（桌面上的人工处理提醒）。
@@ -246,7 +245,7 @@ rules:
 方式一依赖用户登录（Interactive）；方式二依赖启动文件夹。机器要能登录进桌面。
 
 **调试截图会包含我的头像吗？**
-失败时的调试截图（`need-scan.png` 等）包含钉钉页面内容。这些截图已被 `.gitignore` 排除、不会上传；认证成功后会**自动删除**；扫码初始化完成后也会自动清理桌面与项目目录的二维码截图。
+失败时的调试截图（`need-scan.png` 等）包含钉钉页面内容。这些截图已被 `.gitignore` 排除、不会上传；认证成功后会**自动删除**。`setup.js` 现在直接在 Edge 窗口里显示二维码，不生成截图文件。
 
 ## 免责声明
 

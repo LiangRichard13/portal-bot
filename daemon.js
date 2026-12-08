@@ -1,4 +1,4 @@
-// 常驻守护：每 2 分钟调用一次 portal-login.js（带心跳、防卡死、异常兜底）
+// 常驻守护：按 config.schedule 的间隔调用 portal-login.js（带心跳、防卡死、异常兜底）
 const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -67,7 +67,7 @@ function tick(force) {
   if (!force && !inNightlyWindow()) { beat(); return; } // daytime: zero activity
   running = true;
   runningSince = Date.now();
-  execFile(process.execPath, [SCRIPT], { windowsHide: true, timeout: 240000 }, (err, stdout, stderr) => {
+  execFile(process.execPath, [SCRIPT], { windowsHide: true, timeout: 780000 }, (err, stdout, stderr) => {
     running = false;
     beat();
     const out = (stdout || '').trim();

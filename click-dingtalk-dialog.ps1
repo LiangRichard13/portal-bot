@@ -114,9 +114,14 @@ $bmp.Dispose(); $g.Dispose()
 
 if ($bestRow -ge 0 -and $bestCount -ge 50) {
   $target = @{ X = $w.Left + [int](($bestMinX + $bestMaxX) / 2); Y = $w.Top + $bestRow }
-} else {
+} elseif (-not $captured) {
+  # Only blind-click when the screen truly cannot be captured (locked / occluded capture failure).
+  # If capture worked but no blue button was found (still loading / theme changed), do NOT click.
   $mode = 'fixed'
   $target = @{ X = $w.Left + [int]($w.Wd / 2); Y = $w.Top + [int]($w.Ht * 0.71) }
+} else {
+  Write-Output ("FAILED_NO_TARGET COUNT={0}" -f $bestCount)
+  exit 7
 }
 
 Write-Output ("TARGET={0},{1} MODE={2} COUNT={3}" -f $target.X, $target.Y, $mode, $bestCount)
