@@ -81,6 +81,34 @@ process.on('exit', () => {
   } catch {}
 });
 
+// 账密兜底：spawnSync 有头 Edge 子进程（config.json 配了 dingtalk 才走）。
+// 覆盖场景：客户端 cookie 丢失 / profile 损坏，但钉钉服务端会话仍有效 → 账密登录直接完成 OAuth。
+function runAccountAuth(oauthUrl) {
+  const { spawnSync } = require('child_process');
+  const args = [path.join(__dirname, 'account-auth.js')];
+  if (oauthUrl) args.push(oauthUrl);
+  let r;
+  try {
+    r = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 135000 });
+  } catch (e) {
+    return { ok: false, reason: 'exec_error', detail: String(e.message || e).slice(0, 150) };
+  }
+  if (r.stderr) {
+    const tail = String(r.stderr).trim().split('\n').slice(-10).join(' | ');
+    log('[account] ' + tail);
+  }
+  if (r.error) {
+    killStrayBrowsers();
+    return { ok: false, reason: r.error.code === 'ETIMEDOUT' ? 'timeout' : 'exec_error', detail: String(r.error.message || r.error).slice(0, 150) };
+  }
+  const lines = String(r.stdout || '').trim().split('\n').filter(Boolean);
+  if (lines.length) {
+    try { return JSON.parse(lines[lines.length - 1]); } catch {}
+  }
+  killStrayBrowsers();
+  return { ok: false, reason: 'no_output' };
+}
+
 // 有头兜底：spawnSync 捕获子进程 stdout/stderr（stderr 写日志），超时杀整棵进程树后清理残留浏览器。
 function runAvatarClient(oauthUrl) {
   const { spawnSync } = require('child_process');
@@ -145,18 +173,27 @@ async function launchContext() {
   throw lastErr;
 }
 
+// 联网判定。注意（2026-12-09 实测）：HTTP 明文可能被运营商/反诈系统 302 劫持
+// （跳到不可达的警告页，表现为 fetch 超时），不代表真断网。
+// 所以 HTTP 判不出"在线"时，用 HTTPS 探测点复核：真断网时两者都不通，
+// HTTP 被劫持时 HTTPS 仍能判出在线，避免误判断网导致每 15 分钟空跑一次认证。
 async function isOnline() {
   try {
     const r = await fetch('http://www.msftconnecttest.com/connecttest.txt', {
       redirect: 'manual',
       signal: AbortSignal.timeout(6000),
     });
-    if (r.status !== 200) return false;
-    const t = await r.text();
-    return t.includes('Microsoft Connect Test');
-  } catch {
-    return false;
-  }
+    if (r.status === 200 && (await r.text()).includes('Microsoft Connect Test')) return true;
+  } catch {}
+  try {
+    const r = await fetch('https://connect.rom.miui.com/generate_204', { signal: AbortSignal.timeout(6000) });
+    if (r.status === 204) return true;
+  } catch {}
+  try {
+    const r = await fetch('https://www.msftconnecttest.com/connecttest.txt', { signal: AbortSignal.timeout(6000) });
+    if (r.status === 200 && (await r.text()).includes('Microsoft Connect Test')) return true;
+  } catch {}
+  return false;
 }
 
 // 多次探测联网，给 AC 回调留出时间（有头兜底成功的最终判据）
@@ -567,10 +604,10 @@ async function openDingTalkPage(ctx, page) {
         }
       }
 
-      // 第一轮快速授权未成功（头像 / 纯扫码 / 点击后未确认）→ 有头客户端兜底。
-      // 纯扫码也尝试有头（headless 只能扫码，有头可能给出头像）。
+      // 第一轮快速授权未成功（头像 / 纯扫码 / 点击后未确认）→ 兜底。
+      // 顺序：账密（可选、纯浏览器）→ 有头头像 + 客户端窗口。
       {
-        log('快速授权未成功（形态: ' + authPath + '），尝试有头客户端兜底...');
+        log('快速授权未成功（形态: ' + authPath + '），进入兜底流程...');
         let oauthUrl = t.url();
         if (!/login\.dingtalk\.com/i.test(oauthUrl)) {
           // URL 可能已跳到错误页/回调页：不能拿它重试，先重新取一次授权页
@@ -596,6 +633,25 @@ async function openDingTalkPage(ctx, page) {
         await t.close().catch(() => {});
         await ctx.close().catch(() => {});
         markCrashed();
+
+        // 兜底 1：账密（可选，config.json 配了 dingtalk 才走）。
+        // 实测（2026-12-09）：客户端 cookie 丢失但服务端会话有效时，账密登录直接跳
+        // oauthservice.net 完成授权，纯浏览器操作，不依赖客户端在线/锁屏状态。
+        // 服务端 session 已过期时会被拒（12-08 实测），此时继续头像兜底。
+        if (CFG.dingtalk && CFG.dingtalk.account && CFG.dingtalk.password) {
+          log('尝试账密兜底...');
+          const ra = runAccountAuth(oauthUrl);
+          const onlineA = await verifyOnline();
+          if (onlineA) {
+            log('账密兜底后已联网（子进程结论: ' + JSON.stringify(ra) + '）');
+            clearFailMark();
+            cleanupDebugShots();
+            done(0, { result: 'ok', authPath: 'account', reason: '账密兜底完成认证' });
+          }
+          log('账密兜底未成功: ' + JSON.stringify(ra) + '，继续头像兜底');
+          killStrayBrowsers();
+        }
+
         const r = runAvatarClient(oauthUrl);
         // 最终以「实际联网」为准：子进程的 URL 判定可能被 oauthFailure 页欺骗，
         // 也可能在成功页上漏判（例如模板 ID 在路径中间）。

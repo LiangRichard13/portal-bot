@@ -15,13 +15,22 @@ const lines = [];
 const add = (s = '') => lines.push(s);
 
 async function isOnline() {
+  // HTTP 明文可能被运营商/反诈 302 劫持（2026-12-09 实测），失败时用 HTTPS 探测点复核
   try {
     const r = await fetch('http://www.msftconnecttest.com/connecttest.txt', {
       redirect: 'manual', signal: AbortSignal.timeout(6000),
     });
-    if (r.status !== 200) return false;
-    return (await r.text()).includes('Microsoft Connect Test');
-  } catch { return false; }
+    if (r.status === 200 && (await r.text()).includes('Microsoft Connect Test')) return true;
+  } catch {}
+  try {
+    const r = await fetch('https://connect.rom.miui.com/generate_204', { signal: AbortSignal.timeout(6000) });
+    if (r.status === 204) return true;
+  } catch {}
+  try {
+    const r = await fetch('https://www.msftconnecttest.com/connecttest.txt', { signal: AbortSignal.timeout(6000) });
+    if (r.status === 200 && (await r.text()).includes('Microsoft Connect Test')) return true;
+  } catch {}
+  return false;
 }
 
 const RESULT_HINT = {
