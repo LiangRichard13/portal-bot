@@ -39,7 +39,7 @@
 │  → 导出 login-state.json，写入 crash 标记       │
 └─────────────────────────────────────────────────┘
                       ↓
-┌─ 日常（计划任务，每天 00:05 起每 15 分钟）──────┐
+┌─ 日常（计划任务，每天 00:20 起每 15 分钟）──────┐
 │  1. 检测联网（NCSI）→ 已联网就跳过，零打扰      │
 │  2. 启动 Edge headless + profile-edge           │
 │  3. 打开 Portal → 点钉钉图标 → 授权页           │
@@ -96,7 +96,7 @@ copy config.example.json config.json
     "password": "你的钉钉密码"
   },
   "schedule": {
-    "startTime": "00:05",
+    "startTime": "00:20",
     "intervalMinutes": 15,
     "durationHours": 8
   }
@@ -111,7 +111,7 @@ copy config.example.json config.json
 
 > **`dingtalk` 是可选的。** 不填也能正常用（主路径几乎不会失效）；填了会在主路径失败时先尝试一次账密兜底（纯浏览器，不依赖客户端窗口）。密码明文存在 `config.json`（已被 `.gitignore` 排除），介意的话改用环境变量 `PORTAL_ACCOUNT` / `PORTAL_PASSWORD`。
 
-> `schedule` 控制夜间自动检查：`startTime`（HH:MM，默认 **00:05**，避开 0 点整的全网批量下线瞬间）、`intervalMinutes`（重试间隔，默认 15）、`durationHours`（持续时长，默认 **8**，即到 08:05）。断网后约 10 分钟内尝试恢复，整夜每隔 15 分钟重试一次，早上还有充足的兜底机会。修改后需以管理员重新运行 `install-admin-task.ps1`（方式一）或重启 daemon（方式二）才生效。
+> `schedule` 控制夜间自动检查：`startTime`（HH:MM，默认 **00:20**，避开 0 点整的全网批量下线瞬间，也给夜间断网实验留出 00:00–00:20 的窗口）、`intervalMinutes`（重试间隔，默认 15）、`durationHours`（持续时长，默认 **8**，即到 08:20）。断网后约 20 分钟内尝试恢复，整夜每隔 15 分钟重试一次，早上还有充足的兜底机会。修改后需以管理员重新运行 `install-admin-task.ps1`（方式一）或重启 daemon（方式二）才生效。
 
 ## 从旧版升级（之前用过 Chrome 版必读）
 
@@ -171,7 +171,7 @@ node portal-login.js --force
 powershell -ExecutionPolicy Bypass -File .\install-admin-task.ps1
 ```
 
-会创建 `PortalAutoLogin` 任务：**登录时检查一次 + 每天晚上 00:05 起每 15 分钟检查一次（持续 8 小时到 08:05，由 config.json 的 `schedule` 控制）**。避开 0 点整的批量下线瞬间，断网后约 10 分钟内恢复，整夜持续重试；其余时间零运行。
+会创建 `PortalAutoLogin` 任务：**登录时检查一次 + 每天晚上 00:20 起每 15 分钟检查一次（持续 8 小时到 08:20，由 config.json 的 `schedule` 控制）**。避开 0 点整的批量下线瞬间（首检留在 00:20，把 00:00–00:20 让给夜间实验），断网后约 20 分钟内恢复，整夜持续重试；其余时间零运行。
 
 ### 方式二：守护进程（不需要管理员）
 
@@ -185,7 +185,7 @@ cscript start-daemon.vbs
 %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\
 ```
 
-- `daemon.js`：常驻进程；**启动时检查一次**，之后仅在 `schedule` 配置的窗口内按间隔检查（默认 00:05 起 8 小时），其余时间零活动
+- `daemon.js`：常驻进程；**启动时检查一次**，之后仅在 `schedule` 配置的窗口内按间隔检查（默认 00:20 起 8 小时），其余时间零活动
 - `watchdog.vbs`：看门狗，daemon 挂掉后自动拉起
 
 ## 文件说明

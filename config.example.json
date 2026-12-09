@@ -6,7 +6,7 @@
     "password": ""
   },
   "schedule": {
-    "startTime": "00:05",
+    "startTime": "00:20",
     "intervalMinutes": 15,
     "durationHours": 8
   }

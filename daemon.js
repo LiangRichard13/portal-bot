@@ -10,14 +10,14 @@ const HEARTBEAT = path.join(__dirname, 'heartbeat.txt');
 const MAX_LOG = 5 * 1024 * 1024;
 const MAX_RUNNING = 5 * 60 * 1000;
 
-// 调度参数从 config.json 读取（与计划任务一致；缺省 00:05 起每 15 分钟，持续 8 小时）
+// 调度参数从 config.json 读取（与计划任务一致；缺省 00:20 起每 15 分钟，持续 8 小时）
 const CFG = (() => {
   try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')); } catch { return {}; }
 })();
 const SCHED = (CFG.schedule && CFG.schedule.startTime) ? CFG.schedule : {};
 const START_MIN = (() => {
-  const [h, m] = String(SCHED.startTime || '00:05').split(':').map(Number);
-  return (isFinite(h) ? h : 0) * 60 + (isFinite(m) ? m : 5);
+  const [h, m] = String(SCHED.startTime || '00:20').split(':').map(Number);
+  return (isFinite(h) ? h : 0) * 60 + (isFinite(m) ? m : 20);
 })();
 const DURATION_MIN = (SCHED.durationHours || 8) * 60;
 const INTERVAL = (SCHED.intervalMinutes || 15) * 60 * 1000;
@@ -76,7 +76,7 @@ function tick(force) {
   });
 }
 
-log('daemon 启动 pid=' + process.pid + '，间隔 ' + INTERVAL / 1000 + 's（仅 ' + (SCHED.startTime || '00:05') + ' 起 ' + DURATION_MIN / 60 + ' 小时窗口内检查）');
+log('daemon 启动 pid=' + process.pid + '，间隔 ' + INTERVAL / 1000 + 's（仅 ' + (SCHED.startTime || '00:20') + ' 起 ' + DURATION_MIN / 60 + ' 小时窗口内检查）');
 beat();
 tick(true); // 启动时无条件检查一次
 setInterval(() => tick(false), INTERVAL);
