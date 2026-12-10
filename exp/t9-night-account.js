@@ -31,7 +31,6 @@ const LOG = path.join(__dirname, 't9-night-account.log');
 const RESULT = path.join(__dirname, 'night-account-result.json');
 const SESSION_COOKIES = ['stayLogin', 'account', 'deviceid', 'pub_uid'];
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/148.0.0.0';
-const DEADLINE = Date.now() + 240000;
 const CHECK_ONLY = process.argv.includes('--check-form'); // 预演：只验证能进入账密界面，不提交账密
 
 let PORTAL = process.argv.slice(2).find((a) => !a.startsWith('--'));
@@ -50,7 +49,6 @@ function say(m) {
   console.log(l);
   try { fs.appendFileSync(LOG, l + '\n'); } catch {}
 }
-function left() { return Math.max(0, DEADLINE - Date.now()); }
 
 function isSuccessUrl(u) {
   try {
